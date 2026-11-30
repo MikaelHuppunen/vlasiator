@@ -177,7 +177,7 @@ bool propagateFields(fsgrids::perbspan perb,
             parameters
          );
       }
-      calculateUpwindedElectricFieldSimpleDevice(
+      calculateUpwindedElectricFieldSimple(
          perb,
          perbdt2,
          e,
@@ -223,7 +223,7 @@ bool propagateFields(fsgrids::perbspan perb,
             parameters
          );
       }
-      calculateUpwindedElectricFieldSimpleDevice(
+      calculateUpwindedElectricFieldSimple(
          perb,
          perbdt2,
          e,
@@ -268,7 +268,7 @@ bool propagateFields(fsgrids::perbspan perb,
             parameters
          );
       }
-      calculateUpwindedElectricFieldSimpleDevice(
+      calculateUpwindedElectricFieldSimple(
          perb,
          perbdt2,
          e,
@@ -330,7 +330,7 @@ bool propagateFields(fsgrids::perbspan perb,
                parameters
             );
          }
-         calculateUpwindedElectricFieldSimpleDevice(
+         calculateUpwindedElectricFieldSimple(
             perb,
             perbdt2,
             e,
@@ -379,7 +379,7 @@ bool propagateFields(fsgrids::perbspan perb,
                parameters
             );
          }
-         calculateUpwindedElectricFieldSimpleDevice(
+         calculateUpwindedElectricFieldSimple(
             perb,
             perbdt2,
             e,

@@ -1565,8 +1565,13 @@ int simulate(int argn,char* args[]) {
 
          phiprof::Timer couplingInTimer {"fsgrid-coupling-in"};
          // Copy moments over into the fsgrid.
+         #ifdef USE_GPU
          feedMomentsIntoFsGridDevice(mpiGrid, cells, dev_moments, dev_technical, fsgrid, parameters, false);
          feedMomentsIntoFsGridDevice(mpiGrid, cells, dev_momentsdt2, dev_technical, fsgrid, parameters, true);
+         #else
+         feedMomentsIntoFsGrid(mpiGrid, cells, moments, technical.view(), fsgrid, false);
+         feedMomentsIntoFsGrid(mpiGrid, cells, momentsdt2, technical.view(), fsgrid, true);
+         #endif
          // Update the spans of the filtered grids that were swapped in filtering
          if (P::amrMaxSpatialRefLevel > 0) {
             fieldSolverData.moments = dev_moments;

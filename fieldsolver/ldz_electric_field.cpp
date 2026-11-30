@@ -55,66 +55,27 @@ private:
    // http://iopscience.iop.org/article/10.1088/0253-6102/43/2/026/meta (Alfven waves)
    // for details.
 public:
+   #ifdef USE_GPU
+   __device__ Wavespeeds(Real bmag2, Real rhom, Real p11, Real p22, Real p33, const std::array<Real, 3>& gridSpacing, const DeviceParameters& parameters)
+       : alfvenSq(divideIfNonZeroDevice(bmag2, pc::MU_0 * rhom)), soundSq(divideIfNonZeroDevice(p11 + p22 + p33, 2.0 * rhom)),
+         whistler(parameters.ohmHallTerm > 0 ?
+                     sqrt(alfvenSq) * (1 + divideIfNonZeroDevice(2*M_PI*M_PI*pc::MASS_PROTON*pc::MASS_PROTON, gridSpacing[0]*gridSpacing[0]*rhom*pc::CHARGE*pc::CHARGE*pc::MU_0)
+                                / sqrt(1 + divideIfNonZeroDevice(  M_PI*M_PI*pc::MASS_PROTON*pc::MASS_PROTON, gridSpacing[0]*gridSpacing[0]*rhom*pc::CHARGE*pc::CHARGE*pc::MU_0)))
+                  : 0.0) {}
+   #else
    Wavespeeds(Real bmag2, Real rhom, Real p11, Real p22, Real p33, const std::array<Real, 3>& gridSpacing)
        : alfvenSq(divideIfNonZero(bmag2, pc::MU_0 * rhom)), soundSq(divideIfNonZero(p11 + p22 + p33, 2.0 * rhom)),
          whistler(Parameters::ohmHallTerm > 0 ?
                      sqrt(alfvenSq) * (1 + divideIfNonZero(2*M_PI*M_PI*pc::MASS_PROTON*pc::MASS_PROTON, gridSpacing[0]*gridSpacing[0]*rhom*pc::CHARGE*pc::CHARGE*pc::MU_0)
                                 / sqrt(1 + divideIfNonZero(  M_PI*M_PI*pc::MASS_PROTON*pc::MASS_PROTON, gridSpacing[0]*gridSpacing[0]*rhom*pc::CHARGE*pc::CHARGE*pc::MU_0)))
                   : 0.0) {}
+   #endif
 
-   Real minVelocity() const { return min(Parameters::maxWaveVelocity, sqrt(alfvenSq + soundSq) + whistler); }
-
-   /*! \brief Low-level helper function.
-    *
-    * Computes the correct combination of speeds to determine the CFL limits.
-    *
-    * It should be in-plane, but we use the complete wave speeds from calculateWaveSpeed??().
-    *
-    * At the moment it computes the geometric mean of both bulk velocity components
-    * and takes the maximum of that plus either the magnetosonic or the whistler speed.
-    *
-    * \sa calculateWaveSpeedYZ calculateWaveSpeedXY calculateWaveSpeedZX
-    *
-    * \param v0 Flow in first direction
-    * \param v1 Flow in second direction
-    */
-   Real cflSpeed(Real v0, Real v1) const {
-      const Real v = sqrt(v0 * v0 + v1 * v1);
-      const Real vMS = sqrt(alfvenSq + soundSq);
-      return max(v + vMS, v + whistler);
-   }
-};
-
-struct WavespeedsDevice {
-private:
-   Real alfvenSq = 0.0;
-   Real soundSq = 0.0;
-   Real whistler = 0.0;
-
-   // Effective wave speeds for advection and CFL calculation
-   // Note that these are calculated as if the plasma is purely made up of hydrogen, which
-   // is a reasonable approximation if it is proton-dominant.
-   // Simulations which predominantly contain heavier ion species will have to change this!
-   //
-   // See
-   // T E Stringer, Low-frequency waves in an unbounded plasma
-   // Journal of Nuclear Energy. Part C, Plasma Physics, Accelerators, Thermonuclear Research
-   // Volume 5, Number 2, page 89
-   // Section BC in Fig. 1 and Table 1, referenced later e.g. by Gary, for the current one,
-   // and the below for the heavy ions
-   // https://www.ann-geophys.net/26/1605/2008/  (Whistler waves)
-   // and
-   // http://iopscience.iop.org/article/10.1088/0253-6102/43/2/026/meta (Alfven waves)
-   // for details.
-public:
-   __device__ WavespeedsDevice(Real bmag2, Real rhom, Real p11, Real p22, Real p33, const std::array<Real, 3>& gridSpacing, const DeviceParameters& parameters)
-       : alfvenSq(divideIfNonZeroDevice(bmag2, pc::MU_0 * rhom)), soundSq(divideIfNonZeroDevice(p11 + p22 + p33, 2.0 * rhom)),
-         whistler(parameters.ohmHallTerm > 0 ?
-                     sqrt(alfvenSq) * (1 + divideIfNonZeroDevice(2*M_PI*M_PI*pc::MASS_PROTON*pc::MASS_PROTON, gridSpacing[0]*gridSpacing[0]*rhom*pc::CHARGE*pc::CHARGE*pc::MU_0)
-                                / sqrt(1 + divideIfNonZeroDevice(  M_PI*M_PI*pc::MASS_PROTON*pc::MASS_PROTON, gridSpacing[0]*gridSpacing[0]*rhom*pc::CHARGE*pc::CHARGE*pc::MU_0)))
-                  : 0.0) {}
-
+   #ifdef USE_GPU
    __device__ Real minVelocity(const DeviceParameters& parameters) const { return min(parameters.maxWaveVelocity, sqrt(alfvenSq + soundSq) + whistler); }
+   #else
+   Real minVelocity() const { return min(Parameters::maxWaveVelocity, sqrt(alfvenSq + soundSq) + whistler); }
+   #endif
 
    /*! \brief Low-level helper function.
     *
@@ -130,7 +91,7 @@ public:
     * \param v0 Flow in first direction
     * \param v1 Flow in second direction
     */
-   __device__ Real cflSpeed(Real v0, Real v1) const {
+   functionDevice Real cflSpeed(Real v0, Real v1) const {
       const Real v = sqrt(v0 * v0 + v1 * v1);
       const Real vMS = sqrt(alfvenSq + soundSq);
       return max(v + vMS, v + whistler);
@@ -167,7 +128,7 @@ private:
    const Limits& rhomLimits;
 
    template <size_t N>
-   std::tuple<Real, Real> compute(const std::array<Real, N>& nbr_arr, const std::array<Real, N>& arr, size_t i,
+   functionDevice std::tuple<Real, Real> compute(const std::array<Real, N>& nbr_arr, const std::array<Real, N>& arr, size_t i,
                                   size_t j, Real mul0, Real mul1) const {
       const Real a = nbr_arr[i] + nbr_bgb[j];
       const Real b = arr[i] + bgb[j];
@@ -185,12 +146,12 @@ private:
     * \param min limit inteprolated result to no smaller than this
     * \param max limit interpolated result to no larger than this
     */
-   Real interpolateAndLimitMoments(Real dir0, Real dir1, size_t i, size_t j, size_t k, Real min, Real max) const {
+   functionDevice Real interpolateAndLimitMoments(Real dir0, Real dir1, size_t i, size_t j, size_t k, Real min, Real max) const {
       return std::clamp(moment[i] + HALF * (dir0 * dmoment[j] + dir1 * dmoment[k]), min, max);
    }
 
 public:
-   Reconstructions(fsgrids::perbspan perB,
+   functionDevice Reconstructions(fsgrids::perbspan perB,
                    fsgrids::constdperbspan dPerB,
                    fsgrids::constbgbspan BgB,
                    fsgrids::constmomentsspan moments,
@@ -199,91 +160,19 @@ public:
        : perb(perB[self]), nbr_perb(perB[nbr]), dperb(dPerB[self]), nbr_dperb(dPerB[nbr]), bgb(BgB[self]),
          nbr_bgb(BgB[nbr]), moment(moments[self]), dmoment(dMoments[self]), rhomLimits(rhomLimits) {}
 
-   std::tuple<Real, Real> perBCoeffs(size_t i, size_t j) const { return compute(nbr_perb, perb, i, j, HALF, 1.0); }
+   functionDevice std::tuple<Real, Real> perBCoeffs(size_t i, size_t j) const { return compute(nbr_perb, perb, i, j, HALF, 1.0); }
 
-   std::tuple<Real, Real> dPerBCoeffs(size_t i, size_t j) const { return compute(nbr_dperb, dperb, i, j, 1.0, 1.0); }
+   functionDevice std::tuple<Real, Real> dPerBCoeffs(size_t i, size_t j) const { return compute(nbr_dperb, dperb, i, j, 1.0, 1.0); }
 
-   Real rhom(Real dir0, Real dir1, size_t i, size_t j, size_t k) const {
+   functionDevice Real rhom(Real dir0, Real dir1, size_t i, size_t j, size_t k) const {
       return interpolateAndLimitMoments(dir0, dir1, i, j, k, rhomLimits.min, rhomLimits.max);
    }
 
-   Real p(Real dir0, Real dir1, size_t i, size_t j, size_t k) const {
+   functionDevice Real p(Real dir0, Real dir1, size_t i, size_t j, size_t k) const {
       return interpolateAndLimitMoments(dir0, dir1, i, j, k, 0.0, std::numeric_limits<Real>::max());
    }
 
-   static Real squared(Real a, Real b) { return a * a + TWELWTH * b * b; }
-};
-
-/*!< Provide linearly-interpolated moments (limited to min/max of neighborign values for rhom)
- *   as well as Balsara-reconstructed magnetic field components used in the determination of
- *   characteristic wave speeds, used in turn in the upwind constrained transport Londrillo &
- *   del Zanna algorithm.
- *
- *   Balsara DS (2009) Divergence-free reconstruction of magnetic fields and WENO schemes for
- *   magnetohydrodynamics. J Comput Phys 228:5040–5056. https://doi.org/10.1016/j.jcp.2009.03.038
- *
- *   Londrillo P, Del Zanna L (2004) On the divergence-free condition in Godunov-type schemes for
- *   ideal magnetohydrodynamics: the upwind constrained transport method. J Comput Phys 195:17–48.
- *   https://doi.org/10.1016/j.jcp.2003.09.016
- */
-struct ReconstructionsDevice {
-private:
-   const std::array<Real, fsgrids::bfield::N_BFIELD>& perb;
-   const std::array<Real, fsgrids::bfield::N_BFIELD>& nbr_perb;
-   const std::array<Real, fsgrids::dperb::N_DPERB>& dperb;
-   const std::array<Real, fsgrids::dperb::N_DPERB>& nbr_dperb;
-   const std::array<Real, fsgrids::bgbfield::N_BGB>& bgb;
-   const std::array<Real, fsgrids::bgbfield::N_BGB>& nbr_bgb;
-   const std::array<Real, fsgrids::moments::N_MOMENTS>& moment;
-   const std::array<Real, fsgrids::dmoments::N_DMOMENTS>& dmoment;
-   const Limits& rhomLimits;
-
-   template <size_t N>
-   __device__ std::tuple<Real, Real> compute(const std::array<Real, N>& nbr_arr, const std::array<Real, N>& arr, size_t i,
-                                  size_t j, Real mul0, Real mul1) const {
-      const Real a = nbr_arr[i] + nbr_bgb[j];
-      const Real b = arr[i] + bgb[j];
-
-      return {mul0 * (a + b), mul1 * (a - b)};
-   }
-
-   /*!<
-    * Interpolate the volume-averaged, i.e. cell-centred moment value by HALF a cell to the given cell edge.
-    * \param dir0 +/-1 in the first direction
-    * \param dir1 +/-1 in the second direction
-    * \param i index into moment array
-    * \param j index into dmoment array for derivative of moment i in dir0
-    * \param k index into dmoment array for derivative of moment i in dir1
-    * \param min limit inteprolated result to no smaller than this
-    * \param max limit interpolated result to no larger than this
-    */
-   __device__ Real interpolateAndLimitMoments(Real dir0, Real dir1, size_t i, size_t j, size_t k, Real min, Real max) const {
-      return std::clamp(moment[i] + HALF * (dir0 * dmoment[j] + dir1 * dmoment[k]), min, max);
-   }
-
-public:
-   __device__ ReconstructionsDevice(fsgrids::perbspan perB,
-                   fsgrids::constdperbspan dPerB,
-                   fsgrids::constbgbspan BgB,
-                   fsgrids::constmomentsspan moments,
-                   fsgrids::constdmomentsspan dMoments, size_t self, size_t nbr,
-                   const Limits& rhomLimits)
-       : perb(perB[self]), nbr_perb(perB[nbr]), dperb(dPerB[self]), nbr_dperb(dPerB[nbr]), bgb(BgB[self]),
-         nbr_bgb(BgB[nbr]), moment(moments[self]), dmoment(dMoments[self]), rhomLimits(rhomLimits) {}
-
-   __device__ std::tuple<Real, Real> perBCoeffs(size_t i, size_t j) const { return compute(nbr_perb, perb, i, j, HALF, 1.0); }
-
-   __device__ std::tuple<Real, Real> dPerBCoeffs(size_t i, size_t j) const { return compute(nbr_dperb, dperb, i, j, 1.0, 1.0); }
-
-   __device__ Real rhom(Real dir0, Real dir1, size_t i, size_t j, size_t k) const {
-      return interpolateAndLimitMoments(dir0, dir1, i, j, k, rhomLimits.min, rhomLimits.max);
-   }
-
-   __device__ Real p(Real dir0, Real dir1, size_t i, size_t j, size_t k) const {
-      return interpolateAndLimitMoments(dir0, dir1, i, j, k, 0.0, std::numeric_limits<Real>::max());
-   }
-
-   __device__ static Real squared(Real a, Real b) { return a * a + TWELWTH * b * b; }
+   functionDevice static Real squared(Real a, Real b) { return a * a + TWELWTH * b * b; }
 };
 
 /*! \brief Low-level helper function.
@@ -314,6 +203,16 @@ public:
  * \param ydir +1 or -1 depending on the interpolation direction in y
  * \param zdir +1 or -1 depending on the interpolation direction in z
  */
+#ifdef USE_GPU
+__device__ Wavespeeds calculateWaveSpeedYZ(fsgrids::perbspan perB,
+                                fsgrids::constmomentsspan moments,
+                                fsgrids::constdperbspan dPerB,
+                                fsgrids::constdmomentsspan dMoments,
+                                fsgrids::constbgbspan BgB,
+                                const std::array<Real, 3>& gridSpacing, const Limits& rhomLimits, size_t self,
+                                size_t nbr, Real By, Real Bz, Real dBydx, Real dBydz, Real dBzdx, Real dBzdy, Real ydir,
+                                Real zdir, const DeviceParameters& parameters)
+#else
 Wavespeeds calculateWaveSpeedYZ(fsgrids::perbspan perB,
                                 fsgrids::constmomentsspan moments,
                                 fsgrids::constdperbspan dPerB,
@@ -321,7 +220,9 @@ Wavespeeds calculateWaveSpeedYZ(fsgrids::perbspan perB,
                                 fsgrids::constbgbspan BgB,
                                 const std::array<Real, 3>& gridSpacing, const Limits& rhomLimits, size_t self,
                                 size_t nbr, Real By, Real Bz, Real dBydx, Real dBydz, Real dBzdx, Real dBzdy, Real ydir,
-                                Real zdir) {
+                                Real zdir)
+#endif
+{
    const Reconstructions rec(perB, dPerB, BgB, moments, dMoments, self, nbr, rhomLimits);
 
    const Real rhom =
@@ -338,62 +239,11 @@ Wavespeeds calculateWaveSpeedYZ(fsgrids::perbspan perB,
    const Real by2 = Reconstructions::squared(By + zdir * HALF * dBydz, dBydx);
    const Real bz2 = Reconstructions::squared(Bz + ydir * HALF * dBzdy, dBzdx);
 
+   #ifdef USE_GPU
+   return Wavespeeds(bx2 + by2 + bz2, rhom, p11, p22, p33, gridSpacing, parameters);
+   #else
    return Wavespeeds(bx2 + by2 + bz2, rhom, p11, p22, p33, gridSpacing);
-}
-
-/*! \brief Low-level helper function.
- *
- * Computes the magnetosonic speed in the YZ plane. Used in upwinding the electric field X component,
- * at the interface between cells self and nbr.
- *
- * Expects that the correct RHO and B fields are being passed, depending on the
- * stage of the Runge-Kutta time stepping method.
- *
- * If fields are not propagated, returns 0.0 as there is no information propagating.
- *
- * \param perB fsGrid holding the perturbed B quantities
- * \param moments fsGrid holding the moment quantities
- * \param dPerB fsGrid holding the derivatives of perturbed B
- * \param dMoments fsGrid holding the derviatives of moments
- * \param BgB fsGrid holding the background B quantities
- * \param gridSpacing grid cell size in x,y,z
- * \param rhomLimits allowed min and max density when interpolating
- * \param self Current cell index
- * \param nbr Neighbor cell index
- * \param By Current cell's By
- * \param Bz Current cell's Bz
- * \param dBydx dBydx derivative
- * \param dBydz dBydz derivative
- * \param dBzdx dBzdx derivative
- * \param dBzdy dBzdy derivative
- * \param ydir +1 or -1 depending on the interpolation direction in y
- * \param zdir +1 or -1 depending on the interpolation direction in z
- */
-__device__ WavespeedsDevice calculateWaveSpeedYZDevice(fsgrids::perbspan perB,
-                                fsgrids::constmomentsspan moments,
-                                fsgrids::constdperbspan dPerB,
-                                fsgrids::constdmomentsspan dMoments,
-                                fsgrids::constbgbspan BgB,
-                                const std::array<Real, 3>& gridSpacing, const Limits& rhomLimits, size_t self,
-                                size_t nbr, Real By, Real Bz, Real dBydx, Real dBydz, Real dBzdx, Real dBzdy, Real ydir,
-                                Real zdir, const DeviceParameters& parameters) {
-   const ReconstructionsDevice rec(perB, dPerB, BgB, moments, dMoments, self, nbr, rhomLimits);
-
-   const Real rhom =
-       rec.rhom(ydir, zdir, fsgrids::moments::RHOM, fsgrids::dmoments::drhomdy, fsgrids::dmoments::drhomdz);
-   const Real p11 = rec.p(ydir, zdir, fsgrids::moments::P_11, fsgrids::dmoments::dp11dy, fsgrids::dmoments::dp11dz);
-   const Real p22 = rec.p(ydir, zdir, fsgrids::moments::P_22, fsgrids::dmoments::dp22dy, fsgrids::dmoments::dp22dz);
-   const Real p33 = rec.p(ydir, zdir, fsgrids::moments::P_33, fsgrids::dmoments::dp33dy, fsgrids::dmoments::dp33dz);
-
-   const auto [A_0, A_X] = rec.perBCoeffs(fsgrids::bfield::PERBX, fsgrids::bgbfield::BGBX);
-   const auto [A_Y, A_XY] = rec.dPerBCoeffs(fsgrids::dperb::dPERBxdy, fsgrids::bgbfield::dBGBxdy);
-   const auto [A_Z, A_XZ] = rec.dPerBCoeffs(fsgrids::dperb::dPERBxdz, fsgrids::bgbfield::dBGBxdz);
-
-   const Real bx2 = ReconstructionsDevice::squared(A_0 + HALF * (ydir * A_Y + zdir * A_Z), A_X + HALF * (ydir * A_XY + zdir * A_XZ));
-   const Real by2 = ReconstructionsDevice::squared(By + zdir * HALF * dBydz, dBydx);
-   const Real bz2 = ReconstructionsDevice::squared(Bz + ydir * HALF * dBzdy, dBzdx);
-
-   return WavespeedsDevice(bx2 + by2 + bz2, rhom, p11, p22, p33, gridSpacing, parameters);
+   #endif
 }
 
 /*! \brief Low-level helper function.
@@ -423,6 +273,16 @@ __device__ WavespeedsDevice calculateWaveSpeedYZDevice(fsgrids::perbspan perB,
  * \param xdir +1 or -1 depending on the interpolation direction in x
  * \param zdir +1 or -1 depending on the interpolation direction in z
  */
+#ifdef USE_GPU
+__device__ Wavespeeds calculateWaveSpeedXZ(fsgrids::perbspan perB,
+                                fsgrids::constmomentsspan moments,
+                                fsgrids::constdperbspan dPerB,
+                                fsgrids::constdmomentsspan dMoments,
+                                fsgrids::constbgbspan BgB,
+                                const std::array<Real, 3>& gridSpacing, const Limits& rhomLimits, size_t self,
+                                size_t nbr, Real Bx, Real Bz, Real dBxdy, Real dBxdz, Real dBzdx, Real dBzdy, Real xdir,
+                                Real zdir, const DeviceParameters& parameters)
+#else
 Wavespeeds calculateWaveSpeedXZ(fsgrids::perbspan perB,
                                 fsgrids::constmomentsspan moments,
                                 fsgrids::constdperbspan dPerB,
@@ -430,7 +290,9 @@ Wavespeeds calculateWaveSpeedXZ(fsgrids::perbspan perB,
                                 fsgrids::constbgbspan BgB,
                                 const std::array<Real, 3>& gridSpacing, const Limits& rhomLimits, size_t self,
                                 size_t nbr, Real Bx, Real Bz, Real dBxdy, Real dBxdz, Real dBzdx, Real dBzdy, Real xdir,
-                                Real zdir) {
+                                Real zdir)
+#endif
+{
    const Reconstructions rec(perB, dPerB, BgB, moments, dMoments, self, nbr, rhomLimits);
 
    const Real rhom =
@@ -447,61 +309,11 @@ Wavespeeds calculateWaveSpeedXZ(fsgrids::perbspan perB,
    const Real bx2 = Reconstructions::squared(Bx + zdir * HALF * dBxdz, dBxdy);
    const Real bz2 = Reconstructions::squared(Bz + xdir * HALF * dBzdx, dBzdy);
 
+   #ifdef USE_GPU
+   return Wavespeeds(bx2 + by2 + bz2, rhom, p11, p22, p33, gridSpacing, parameters);
+   #else
    return Wavespeeds(bx2 + by2 + bz2, rhom, p11, p22, p33, gridSpacing);
-}
-
-/*! \brief Low-level helper function.
- *
- * Computes the magnetosonic speed in the XZ plane. Used in upwinding the electric field Y component,
- * at the interface between cells self and nbr.
- *
- * Expects that the correct RHO and B fields are being passed, depending on the stage of the Runge-Kutta time stepping method.
- *
- * If fields are not propagated, returns 0.0 as there is no information propagating.
- *
- * \param perB fsGrid holding the perturbed B quantities
- * \param moments fsGrid holding the moment quantities
- * \param dPerB fsGrid holding the derivatives of perturbed B
- * \param dMoments fsGrid holding the derviatives of moments
- * \param BgB fsGrid holding the background B quantities
- * \param gridSpacing grid cell size in x,y,z
- * \param rhomLimits allowed min and max density when interpolating
- * \param self Current cell index
- * \param nbr Neighbor cell index
- * \param Bx Current cell's Bx
- * \param Bz Current cell's Bz
- * \param dBxdy dBxdy derivative
- * \param dBxdz dBxdz derivative
- * \param dBzdx dBzdx derivative
- * \param dBzdy dBzdy derivative
- * \param xdir +1 or -1 depending on the interpolation direction in x
- * \param zdir +1 or -1 depending on the interpolation direction in z
- */
-__device__ WavespeedsDevice calculateWaveSpeedXZDevice(fsgrids::perbspan perB,
-                                fsgrids::constmomentsspan moments,
-                                fsgrids::constdperbspan dPerB,
-                                fsgrids::constdmomentsspan dMoments,
-                                fsgrids::constbgbspan BgB,
-                                const std::array<Real, 3>& gridSpacing, const Limits& rhomLimits, size_t self,
-                                size_t nbr, Real Bx, Real Bz, Real dBxdy, Real dBxdz, Real dBzdx, Real dBzdy, Real xdir,
-                                Real zdir, const DeviceParameters& parameters) {
-   const ReconstructionsDevice rec(perB, dPerB, BgB, moments, dMoments, self, nbr, rhomLimits);
-
-   const Real rhom =
-       rec.rhom(xdir, zdir, fsgrids::moments::RHOM, fsgrids::dmoments::drhomdx, fsgrids::dmoments::drhomdz);
-   const Real p11 = rec.p(xdir, zdir, fsgrids::moments::P_11, fsgrids::dmoments::dp11dx, fsgrids::dmoments::dp11dz);
-   const Real p22 = rec.p(xdir, zdir, fsgrids::moments::P_22, fsgrids::dmoments::dp22dx, fsgrids::dmoments::dp22dz);
-   const Real p33 = rec.p(xdir, zdir, fsgrids::moments::P_33, fsgrids::dmoments::dp33dx, fsgrids::dmoments::dp33dz);
-
-   const auto [B_0, B_Y] = rec.perBCoeffs(fsgrids::bfield::PERBY, fsgrids::bgbfield::BGBY);
-   const auto [B_X, B_XY] = rec.dPerBCoeffs(fsgrids::dperb::dPERBydx, fsgrids::bgbfield::dBGBydx);
-   const auto [B_Z, B_YZ] = rec.dPerBCoeffs(fsgrids::dperb::dPERBydz, fsgrids::bgbfield::dBGBydz);
-
-   const Real by2 = ReconstructionsDevice::squared(B_0 + HALF * (xdir * B_X + zdir * B_Z), B_Y + HALF * (xdir * B_XY + zdir * B_YZ));
-   const Real bx2 = ReconstructionsDevice::squared(Bx + zdir * HALF * dBxdz, dBxdy);
-   const Real bz2 = ReconstructionsDevice::squared(Bz + xdir * HALF * dBzdx, dBzdy);
-
-   return WavespeedsDevice(bx2 + by2 + bz2, rhom, p11, p22, p33, gridSpacing, parameters);
+   #endif
 }
 
 /*! \brief Low-level helper function.
@@ -531,6 +343,16 @@ __device__ WavespeedsDevice calculateWaveSpeedXZDevice(fsgrids::perbspan perB,
  * \param xdir +1 or -1 depending on the interpolation direction in x
  * \param ydir +1 or -1 depending on the interpolation direction in y
  */
+#ifdef USE_GPU
+__device__ Wavespeeds calculateWaveSpeedXY(fsgrids::perbspan perB,
+                                fsgrids::constmomentsspan moments,
+                                fsgrids::constdperbspan dPerB,
+                                fsgrids::constdmomentsspan dMoments,
+                                fsgrids::constbgbspan BgB,
+                                const std::array<Real, 3>& gridSpacing, const Limits& rhomLimits, size_t self,
+                                size_t nbr, Real Bx, Real By, Real dBxdy, Real dBxdz, Real dBydx, Real dBydz, Real xdir,
+                                Real ydir, const DeviceParameters& parameters)
+#else
 Wavespeeds calculateWaveSpeedXY(fsgrids::perbspan perB,
                                 fsgrids::constmomentsspan moments,
                                 fsgrids::constdperbspan dPerB,
@@ -538,7 +360,9 @@ Wavespeeds calculateWaveSpeedXY(fsgrids::perbspan perB,
                                 fsgrids::constbgbspan BgB,
                                 const std::array<Real, 3>& gridSpacing, const Limits& rhomLimits, size_t self,
                                 size_t nbr, Real Bx, Real By, Real dBxdy, Real dBxdz, Real dBydx, Real dBydz, Real xdir,
-                                Real ydir) {
+                                Real ydir)
+#endif
+{
    const Reconstructions rec(perB, dPerB, BgB, moments, dMoments, self, nbr, rhomLimits);
 
    const Real rhom =
@@ -555,83 +379,40 @@ Wavespeeds calculateWaveSpeedXY(fsgrids::perbspan perB,
    const Real bx2 = Reconstructions::squared(Bx + ydir * HALF * dBxdy, dBxdz);
    const Real by2 = Reconstructions::squared(By + xdir * HALF * dBydx, dBydz);
 
+   #ifdef USE_GPU
+   return Wavespeeds(bx2 + by2 + bz2, rhom, p11, p22, p33, gridSpacing, parameters);
+   #else
    return Wavespeeds(bx2 + by2 + bz2, rhom, p11, p22, p33, gridSpacing);
+   #endif
 }
 
-/*! \brief Low-level helper function.
- *
- * Computes the magnetosonic speed in the XY plane. Used in upwinding the electric field Z component,
- * at the interface between cells self and nbr.
- *
- * Expects that the correct RHO and B fields are being passed, depending on the stage of the Runge-Kutta time stepping method.
- *
- * If fields are not propagated, returns 0.0 as there is no information propagating.
- *
- * \param perB fsGrid holding the perturbed B quantities
- * \param moments fsGrid holding the moment quantities
- * \param dPerB fsGrid holding the derivatives of perturbed B
- * \param dMoments fsGrid holding the derviatives of moments
- * \param BgB fsGrid holding the background B quantities
- * \param gridSpacing grid cell size in x,y,z
- * \param rhomLimits allowed min and max density when interpolating
- * \param self Current cell index
- * \param nbr Neighbor cell index
- * \param Bx Current cell's Bx
- * \param By Current cell's By
- * \param dBxdy dBxdy derivative
- * \param dBxdz dBxdz derivative
- * \param dBydx dBydx derivative
- * \param dBydz dBydz derivative
- * \param xdir +1 or -1 depending on the interpolation direction in x
- * \param ydir +1 or -1 depending on the interpolation direction in y
- */
-__device__ WavespeedsDevice calculateWaveSpeedXYDevice(fsgrids::perbspan perB,
-                                fsgrids::constmomentsspan moments,
-                                fsgrids::constdperbspan dPerB,
-                                fsgrids::constdmomentsspan dMoments,
-                                fsgrids::constbgbspan BgB,
-                                const std::array<Real, 3>& gridSpacing, const Limits& rhomLimits, size_t self,
-                                size_t nbr, Real Bx, Real By, Real dBxdy, Real dBxdz, Real dBydx, Real dBydz, Real xdir,
-                                Real ydir, const DeviceParameters& parameters) {
-   const ReconstructionsDevice rec(perB, dPerB, BgB, moments, dMoments, self, nbr, rhomLimits);
-
-   const Real rhom =
-       rec.rhom(xdir, ydir, fsgrids::moments::RHOM, fsgrids::dmoments::drhomdx, fsgrids::dmoments::drhomdy);
-   const Real p11 = rec.p(xdir, ydir, fsgrids::moments::P_11, fsgrids::dmoments::dp11dx, fsgrids::dmoments::dp11dy);
-   const Real p22 = rec.p(xdir, ydir, fsgrids::moments::P_22, fsgrids::dmoments::dp22dx, fsgrids::dmoments::dp22dy);
-   const Real p33 = rec.p(xdir, ydir, fsgrids::moments::P_33, fsgrids::dmoments::dp33dx, fsgrids::dmoments::dp33dy);
-
-   const auto [C_0, C_Z] = rec.perBCoeffs(fsgrids::bfield::PERBZ, fsgrids::bgbfield::BGBZ);
-   const auto [C_X, C_XZ] = rec.dPerBCoeffs(fsgrids::dperb::dPERBzdx, fsgrids::bgbfield::dBGBzdx);
-   const auto [C_Y, C_YZ] = rec.dPerBCoeffs(fsgrids::dperb::dPERBzdy, fsgrids::bgbfield::dBGBzdy);
-
-   const Real bz2 = ReconstructionsDevice::squared(C_0 + HALF * (xdir * C_X + ydir * C_Y), C_Z + HALF * (xdir * C_XZ + ydir * C_YZ));
-   const Real bx2 = ReconstructionsDevice::squared(Bx + ydir * HALF * dBxdy, dBxdz);
-   const Real by2 = ReconstructionsDevice::squared(By + xdir * HALF * dBydx, dBydz);
-
-   return WavespeedsDevice(bx2 + by2 + bz2, rhom, p11, p22, p33, gridSpacing, parameters);
-}
-
+#ifdef USE_GPU
+__device__ void fsdebugCheck([[maybe_unused]] const fsgrid::FsStencil& stencil, [[maybe_unused]] size_t len,
+                  [[maybe_unused]] const char* file, [[maybe_unused]] uint32_t line)
+#else
 void fsdebugCheck([[maybe_unused]] const fsgrid::FsStencil& stencil, [[maybe_unused]] size_t len,
-                  [[maybe_unused]] const char* file, [[maybe_unused]] uint32_t line) {
+                  [[maybe_unused]] const char* file, [[maybe_unused]] uint32_t line)
+#endif
+{
 #ifdef DEBUG_FSOLVER
    const bool ok = stencil.ooo() < len &&
 	           stencil.oom() < len && stencil.omo() < len && stencil.moo() < len &&
 		   stencil.omm() < len && stencil.mom() < len && stencil.mmo() < len;
 
    if (!ok) {
+      #ifdef USE_GPU
+      printf("Out-of-bounds access\n");
+      assert(false);
+      #else
       cerr << "Out-of-bounds access in " << file << ":" << line << std::endl;
       exit(1);
+      #endif
    }
 #endif
 }
 
-__device__ void fsdebugCheckDevice([[maybe_unused]] const fsgrid::FsStencil& stencil, [[maybe_unused]] size_t len,
-                  [[maybe_unused]] const char* file, [[maybe_unused]] uint32_t line) {
-}
-
 /*!< Get min and max density of the four neighbors, used for limiting/clamping the results of interpolation. */
-Limits getRhomLimits(const std::array<std::array<Real, fsgrids::moments::N_MOMENTS>, 4>& moments) {
+functionDevice Limits getRhomLimits(const std::array<std::array<Real, fsgrids::moments::N_MOMENTS>, 4>& moments) {
    Real minRhom = std::numeric_limits<Real>::max();
    Real maxRhom = std::numeric_limits<Real>::min();
    for (const auto& m : moments) {
@@ -645,39 +426,25 @@ Limits getRhomLimits(const std::array<std::array<Real, fsgrids::moments::N_MOMEN
    };
 }
 
-/*!< Get min and max density of the four neighbors, used for limiting/clamping the results of interpolation. */
-__device__ Limits getRhomLimitsDevice(const std::array<std::array<Real, fsgrids::moments::N_MOMENTS>, 4>& moments) {
-   Real minRhom = std::numeric_limits<Real>::max();
-   Real maxRhom = std::numeric_limits<Real>::min();
-   for (const auto& m : moments) {
-      const auto rhom = m[fsgrids::moments::RHOM];
-      minRhom = min(minRhom, rhom);
-      maxRhom = max(maxRhom, rhom);
-   }
-   return {
-       minRhom,
-       maxRhom,
-   };
-}
-
+#ifdef USE_GPU
+__device__ Real resistiveTerm(const auto& bgb, const auto& perb, const auto& dperb, Real rhoq, std::array<size_t, 2> indices,
+                   std::array<Real, 2> spacing, const DeviceParameters& parameters)
+#else
 Real resistiveTerm(const auto& bgb, const auto& perb, const auto& dperb, Real rhoq, std::array<size_t, 2> indices,
-                   std::array<Real, 2> spacing) {
+                   std::array<Real, 2> spacing)
+#endif
+{
    const auto x = bgb[fsgrids::bgbfield::BGBX] + perb[fsgrids::bfield::PERBX];
    const auto y = bgb[fsgrids::bgbfield::BGBY] + perb[fsgrids::bfield::PERBY];
    const auto z = bgb[fsgrids::bgbfield::BGBZ] + perb[fsgrids::bfield::PERBZ];
 
-   return Parameters::resistivity * sqrt(x * x + y * y + z * z) / rhoq / physicalconstants::MU_0 *
-          (dperb[indices[0]] / spacing[0] - dperb[indices[1]] / spacing[1]);
-}
-
-__device__ Real resistiveTermDevice(const auto& bgb, const auto& perb, const auto& dperb, Real rhoq, std::array<size_t, 2> indices,
-                   std::array<Real, 2> spacing, const DeviceParameters& parameters) {
-   const auto x = bgb[fsgrids::bgbfield::BGBX] + perb[fsgrids::bfield::PERBX];
-   const auto y = bgb[fsgrids::bgbfield::BGBY] + perb[fsgrids::bfield::PERBY];
-   const auto z = bgb[fsgrids::bgbfield::BGBZ] + perb[fsgrids::bfield::PERBZ];
-
+   #ifdef USE_GPU
    return parameters.resistivity * sqrt(x * x + y * y + z * z) / rhoq / physicalconstants::MU_0 *
           (dperb[indices[0]] / spacing[0] - dperb[indices[1]] / spacing[1]);
+   #else
+   return Parameters::resistivity * sqrt(x * x + y * y + z * z) / rhoq / physicalconstants::MU_0 *
+          (dperb[indices[0]] / spacing[0] - dperb[indices[1]] / spacing[1]);
+   #endif
 }
 
 struct UpwindField {
@@ -697,49 +464,19 @@ struct UpwindField {
    Real dperB_N = 0.0;
    Real dperB_W = 0.0;
    Real dperB_E = 0.0;
-
-   Real operator()() const {
-      Real efield = apos * bpos * E_NE + apos * bneg * E_SE + aneg * bpos * E_NW + aneg * bneg * E_SW;
-      efield /= ((apos + aneg) * (bpos + bneg) + EPS);
-      if (Parameters::fieldSolverDiffusiveEterms) {
-#ifdef FS_1ST_ORDER_SPACE
-         // 1st order diffusive terms:
-         efield -= bpos * bneg / (bpos + bneg + EPS) * (perB_S - perB_N);
-         efield += apos * aneg / (apos + aneg + EPS) * (perB_W - perB_E);
-#else
-         // 2nd     order diffusive terms
-         efield -= bpos * bneg / (bpos + bneg + EPS) * ((perB_S - HALF * dperB_S) - (perB_N + HALF * dperB_N));
-         efield += apos * aneg / (apos + aneg + EPS) * ((perB_W - HALF * dperB_W) - (perB_E + HALF * dperB_E));
-#endif
-      }
-
-      return efield;
-   }
-};
-
-struct UpwindFieldDevice {
-   Real E_NE = 0.0;
-   Real E_SE = 0.0;
-   Real E_NW = 0.0;
-   Real E_SW = 0.0;
-   Real apos = 0.0;
-   Real aneg = 0.0;
-   Real bpos = 0.0;
-   Real bneg = 0.0;
-   Real perB_S = 0.0;
-   Real perB_N = 0.0;
-   Real perB_W = 0.0;
-   Real perB_E = 0.0;
-   Real dperB_S = 0.0;
-   Real dperB_N = 0.0;
-   Real dperB_W = 0.0;
-   Real dperB_E = 0.0;
+   #ifdef USE_GPU
    DeviceParameters parameters;
+   #endif
 
-   __device__ Real operator()() const {
+   functionDevice Real operator()() const {
       Real efield = apos * bpos * E_NE + apos * bneg * E_SE + aneg * bpos * E_NW + aneg * bneg * E_SW;
       efield /= ((apos + aneg) * (bpos + bneg) + EPS);
-      if (parameters.fieldSolverDiffusiveEterms) {
+      #ifdef USE_GPU
+      if (parameters.fieldSolverDiffusiveEterms)
+      #else
+      if (Parameters::fieldSolverDiffusiveEterms)
+      #endif
+      {
 #ifdef FS_1ST_ORDER_SPACE
          // 1st order diffusive terms:
          efield -= bpos * bneg / (bpos + bneg + EPS) * (perB_S - perB_N);
@@ -769,22 +506,7 @@ struct DataArrays {
    const std::array<Real, fsgrids::dmoments::N_DMOMENTS>& dmoments;
    const std::array<Real, fsgrids::bgbfield::N_BGB>& bgb;
 
-   DataArrays(fsgrids::perbspan perb,
-              fsgrids::constdperbspan dperb,
-              fsgrids::constmomentsspan moments,
-              fsgrids::constdmomentsspan dmoments,
-              fsgrids::constbgbspan bgb, size_t index)
-       : perb(perb[index]), dperb(dperb[index]), moments(moments[index]), dmoments(dmoments[index]), bgb(bgb[index]) {}
-};
-
-struct DataArraysDevice {
-   const std::array<Real, fsgrids::bfield::N_BFIELD>& perb;
-   const std::array<Real, fsgrids::dperb::N_DPERB>& dperb;
-   const std::array<Real, fsgrids::moments::N_MOMENTS>& moments;
-   const std::array<Real, fsgrids::dmoments::N_DMOMENTS>& dmoments;
-   const std::array<Real, fsgrids::bgbfield::N_BGB>& bgb;
-
-   __device__ DataArraysDevice(fsgrids::perbspan perb,
+   functionDevice DataArrays(fsgrids::perbspan perb,
               fsgrids::constdperbspan dperb,
               fsgrids::constmomentsspan moments,
               fsgrids::constdmomentsspan dmoments,
@@ -814,6 +536,18 @@ struct DataArraysDevice {
  * \param RKCase Element in the enum defining the Runge-Kutta method steps
  * \param gridSpacing fsgrid cell size in x,y,z
  */
+#ifdef USE_GPU
+__device__ void calculateEdgeElectricFieldX(fsgrids::perbspan perb,
+                                 fsgrids::constdperbspan dperb,
+                                 fsgrids::efieldspan e,
+                                 fsgrids::constehallspan ehall,
+                                 fsgrids::constegradpespan egradpe,
+                                 fsgrids::constmomentsspan moments,
+                                 fsgrids::constdmomentsspan dmoments,
+                                 fsgrids::constbgbspan bgb,
+                                 fsgrids::technicalspan technical, const fsgrid::FsStencil& stencil,
+                                 int32_t RKCase, const std::array<Real, 3>& gridSpacing, const DeviceParameters& parameters)
+#else
 void calculateEdgeElectricFieldX(fsgrids::perbspan perb,
                                  fsgrids::constdperbspan dperb,
                                  fsgrids::efieldspan e,
@@ -823,7 +557,9 @@ void calculateEdgeElectricFieldX(fsgrids::perbspan perb,
                                  fsgrids::constdmomentsspan dmoments,
                                  fsgrids::constbgbspan bgb,
                                  fsgrids::technicalspan technical, const fsgrid::FsStencil& stencil,
-                                 int32_t RKCase, const std::array<Real, 3>& gridSpacing) {
+                                 int32_t RKCase, const std::array<Real, 3>& gridSpacing)
+#endif
+{
    fsdebugCheck(stencil, perb.size(), __FILE__, __LINE__);
 
    // An edge has four neighbouring spatial cells. Calculate
@@ -881,9 +617,15 @@ void calculateEdgeElectricFieldX(fsgrids::perbspan perb,
 #endif
    size_t self = stencil.ooo();
    size_t nbr = stencil.poo();
+   #ifdef USE_GPU
+   auto wavespeeds = calculateWaveSpeedYZ(perb, moments, dperb, dmoments, bgb, gridSpacing, rhomLimits, self, nbr, By_S,
+                                          Bz_W, dBydx_S, dBydz_S, dBzdx_W, dBzdy_W, MINUS, MINUS, parameters);
+   c_y = wavespeeds.minVelocity(parameters);
+   #else
    auto wavespeeds = calculateWaveSpeedYZ(perb, moments, dperb, dmoments, bgb, gridSpacing, rhomLimits, self, nbr, By_S,
                                           Bz_W, dBydx_S, dBydz_S, dBzdx_W, dBzdy_W, MINUS, MINUS);
    c_y = wavespeeds.minVelocity();
+   #endif
    c_z = c_y;
    ay_neg = max(ZERO, -Vy0 + c_y);
    ay_pos = max(ZERO, +Vy0 + c_y);
@@ -906,9 +648,15 @@ void calculateEdgeElectricFieldX(fsgrids::perbspan perb,
 
    self = stencil.omo();
    nbr = stencil.pmo();
+   #ifdef USE_GPU
+   wavespeeds = calculateWaveSpeedYZ(perb, moments, dperb, dmoments, bgb, gridSpacing, rhomLimits, self, nbr, By_S,
+                                     Bz_E, dBydx_S, dBydz_S, dBzdx_E, dBzdy_E, PLUS, MINUS, parameters);
+   c_y = wavespeeds.minVelocity(parameters);
+   #else
    wavespeeds = calculateWaveSpeedYZ(perb, moments, dperb, dmoments, bgb, gridSpacing, rhomLimits, self, nbr, By_S,
                                      Bz_E, dBydx_S, dBydz_S, dBzdx_E, dBzdy_E, PLUS, MINUS);
    c_y = wavespeeds.minVelocity();
+   #endif
    c_z = c_y;
    ay_neg = max(ay_neg, -Vy0 + c_y);
    ay_pos = max(ay_pos, +Vy0 + c_y);
@@ -931,9 +679,15 @@ void calculateEdgeElectricFieldX(fsgrids::perbspan perb,
 
    self = stencil.oom();
    nbr = stencil.pom();
+   #ifdef USE_GPU
+   wavespeeds = calculateWaveSpeedYZ(perb, moments, dperb, dmoments, bgb, gridSpacing, rhomLimits, self, nbr, By_N,
+                                     Bz_W, dBydx_N, dBydz_N, dBzdx_W, dBzdy_W, MINUS, PLUS, parameters);
+   c_y = wavespeeds.minVelocity(parameters);
+   #else
    wavespeeds = calculateWaveSpeedYZ(perb, moments, dperb, dmoments, bgb, gridSpacing, rhomLimits, self, nbr, By_N,
                                      Bz_W, dBydx_N, dBydz_N, dBzdx_W, dBzdy_W, MINUS, PLUS);
    c_y = wavespeeds.minVelocity();
+   #endif
    c_z = c_y;
    ay_neg = max(ay_neg, -Vy0 + c_y);
    ay_pos = max(ay_pos, +Vy0 + c_y);
@@ -960,9 +714,15 @@ void calculateEdgeElectricFieldX(fsgrids::perbspan perb,
 
    self = stencil.omm();
    nbr = stencil.pmm();
+   #ifdef USE_GPU
+   wavespeeds = calculateWaveSpeedYZ(perb, moments, dperb, dmoments, bgb, gridSpacing, rhomLimits, self, nbr, By_N,
+                                     Bz_E, dBydx_N, dBydz_N, dBzdx_E, dBzdy_E, PLUS, PLUS, parameters);
+   c_y = wavespeeds.minVelocity(parameters);
+   #else
    wavespeeds = calculateWaveSpeedYZ(perb, moments, dperb, dmoments, bgb, gridSpacing, rhomLimits, self, nbr, By_N,
                                      Bz_E, dBydx_N, dBydz_N, dBzdx_E, dBzdy_E, PLUS, PLUS);
    c_y = wavespeeds.minVelocity();
+   #endif
    c_z = c_y;
    ay_neg = max(ay_neg, -Vy0 + c_y);
    ay_pos = max(ay_pos, +Vy0 + c_y);
@@ -971,19 +731,36 @@ void calculateEdgeElectricFieldX(fsgrids::perbspan perb,
    maxV = max(maxV, wavespeeds.cflSpeed(Vy0, Vz0));
 
    // Resistive terms
-   if (Parameters::resistivity > 0) {
+   #ifdef USE_GPU
+   if (parameters.resistivity > 0)
+   #else
+   if (Parameters::resistivity > 0)
+   #endif
+   {
       const std::array indices = {static_cast<size_t>(fsgrids::dperb::dPERBzdy),
                                   static_cast<size_t>(fsgrids::dperb::dPERBydz)};
       const std::array spacing = {gridSpacing[1], gridSpacing[2]};
 
+      #ifdef USE_GPU
+      Ex_SW += resistiveTerm(sw.bgb, sw.perb, sw.dperb, sw.moments[fsgrids::moments::RHOQ], indices, spacing, parameters);
+      Ex_SE += resistiveTerm(se.bgb, se.perb, se.dperb, se.moments[fsgrids::moments::RHOQ], indices, spacing, parameters);
+      Ex_NW += resistiveTerm(nw.bgb, nw.perb, nw.dperb, nw.moments[fsgrids::moments::RHOQ], indices, spacing, parameters);
+      Ex_NE += resistiveTerm(ne.bgb, ne.perb, ne.dperb, ne.moments[fsgrids::moments::RHOQ], indices, spacing, parameters);
+      #else
       Ex_SW += resistiveTerm(sw.bgb, sw.perb, sw.dperb, sw.moments[fsgrids::moments::RHOQ], indices, spacing);
       Ex_SE += resistiveTerm(se.bgb, se.perb, se.dperb, se.moments[fsgrids::moments::RHOQ], indices, spacing);
       Ex_NW += resistiveTerm(nw.bgb, nw.perb, nw.dperb, nw.moments[fsgrids::moments::RHOQ], indices, spacing);
       Ex_NE += resistiveTerm(ne.bgb, ne.perb, ne.dperb, ne.moments[fsgrids::moments::RHOQ], indices, spacing);
+      #endif
    }
 
    // Hall terms
-   if (Parameters::ohmHallTerm > 0) {
+   #ifdef USE_GPU
+   if (parameters.ohmHallTerm > 0)
+   #else
+   if (Parameters::ohmHallTerm > 0)
+   #endif
+   {
       Ex_SW += ehall[ci.sw][fsgrids::ehall::EXHALL_000_100];
       Ex_SE += ehall[ci.se][fsgrids::ehall::EXHALL_010_110];
       Ex_NW += ehall[ci.nw][fsgrids::ehall::EXHALL_001_101];
@@ -991,7 +768,12 @@ void calculateEdgeElectricFieldX(fsgrids::perbspan perb,
    }
 
    // Electron pressure gradient terms
-   if (Parameters::ohmGradPeTerm > 0) {
+   #ifdef USE_GPU
+   if (parameters.ohmGradPeTerm > 0)
+   #else
+   if (Parameters::ohmGradPeTerm > 0)
+   #endif
+   {
       Ex_SW += egradpe[ci.sw][fsgrids::egradpe::EXGRADPE];
       Ex_SE += egradpe[ci.se][fsgrids::egradpe::EXGRADPE];
       Ex_NW += egradpe[ci.nw][fsgrids::egradpe::EXGRADPE];
@@ -999,232 +781,13 @@ void calculateEdgeElectricFieldX(fsgrids::perbspan perb,
    }
 
    // Calculate properly upwinded edge-averaged Ex:
+   #ifdef USE_GPU
+   const UpwindField f(Ex_NE, Ex_SE, Ex_NW, Ex_SW, ay_pos, ay_neg, az_pos, az_neg, perBy_S, perBy_N, perBz_W, perBz_E,
+                       dperBydz_S, dperBydz_N, dperBzdy_W, dperBzdy_E, parameters);
+   #else
    const UpwindField f(Ex_NE, Ex_SE, Ex_NW, Ex_SW, ay_pos, ay_neg, az_pos, az_neg, perBy_S, perBy_N, perBz_W, perBz_E,
                        dperBydz_S, dperBydz_N, dperBzdy_W, dperBzdy_E);
-   e[ci.sw][fsgrids::efield::EX] = f();
-
-   if ((RKCase == RK_ORDER1) || (RKCase == RK_ORDER2_STEP2)) {
-      // compute maximum timestep for fieldsolver in this cell (CFL=1)
-      Real min_dx = std::numeric_limits<Real>::max();
-      min_dx = min(min_dx, gridSpacing[1]);
-      min_dx = min(min_dx, gridSpacing[2]);
-      // update max allowed timestep for field propagation in this cell, which is the minimum of CFL=1 timesteps
-      if (maxV != ZERO) {
-         auto& maxFsDt = technical[stencil.ooo()].maxFsDt;
-         maxFsDt = min(maxFsDt, min_dx / maxV);
-      }
-   }
-}
-
-/*! \brief Low-level electric field propagation function.
- *
- * Computes the upwinded electric field X component along the cell's corresponding edge as the cross product of B and V
- * in the YZ plane. Also includes the calculation of the maximally allowed time step.
- *
- * Expects that the correct RHO and B fields are being passed, depending on the stage of the Runge-Kutta time stepping method.
- *
- * Note that the background B field is excluded from the diffusive term calculations because they are equivalent to a current term and the background field is curl-free.
- *
- * \param perb fsGrid holding the perturbed B quantities
- * \param dperb fsGrid holding the derivatives of perturbed B
- * \param e fsGrid holding the electric field
- * \param ehall fsGrid holding the Hall contributions to the electric field
- * \param egradpe fsGrid holding the electron pressure gradient E field
- * \param moments fsGrid holding the moment quantities
- * \param dmoments fsGrid holding the derviatives of moments
- * \param bgb fsGrid holding the background B quantities
- * \param technical fsGrid holding technical information (such as boundary types)
- * \param stencil current cell's fsgrid stencil
- * \param RKCase Element in the enum defining the Runge-Kutta method steps
- * \param gridSpacing fsgrid cell size in x,y,z
- */
-__device__ void calculateEdgeElectricFieldXDevice(fsgrids::perbspan perb,
-                                 fsgrids::constdperbspan dperb,
-                                 fsgrids::efieldspan e,
-                                 fsgrids::constehallspan ehall,
-                                 fsgrids::constegradpespan egradpe,
-                                 fsgrids::constmomentsspan moments,
-                                 fsgrids::constdmomentsspan dmoments,
-                                 fsgrids::constbgbspan bgb,
-                                 fsgrids::technicalspan technical, const fsgrid::FsStencil& stencil,
-                                 int32_t RKCase, const std::array<Real, 3>& gridSpacing, const DeviceParameters& parameters) {
-   fsdebugCheckDevice(stencil, perb.size(), __FILE__, __LINE__);
-
-   // An edge has four neighbouring spatial cells. Calculate
-   // electric field in each of the four cells per edge.
-   Real ay_pos, ay_neg; // Max. characteristic velocities to y-direction
-   Real az_pos, az_neg; // Max. characteristic velocities to z-direction
-   Real maxV = 0.0;     // Max velocity for CFL purposes
-   Real c_y, c_z;       // Wave speeds to yz-directions
-
-   const CardinalIndices ci{stencil.ooo(), stencil.omo(), stencil.oom(), stencil.omm()};
-   const DataArraysDevice sw{perb, dperb, moments, dmoments, bgb, ci.sw};
-   const DataArraysDevice se{perb, dperb, moments, dmoments, bgb, ci.se};
-   const DataArraysDevice nw{perb, dperb, moments, dmoments, bgb, ci.nw};
-   const DataArraysDevice ne{perb, dperb, moments, dmoments, bgb, ci.ne};
-
-   const auto rhomLimits = getRhomLimitsDevice({
-       sw.moments,
-       se.moments,
-       nw.moments,
-       ne.moments,
-   });
-
-   const Real By_S = sw.perb[fsgrids::bfield::PERBY] + sw.bgb[fsgrids::bgbfield::BGBY];
-   const Real Bz_W = sw.perb[fsgrids::bfield::PERBZ] + sw.bgb[fsgrids::bgbfield::BGBZ];
-   const Real Bz_E = se.perb[fsgrids::bfield::PERBZ] + se.bgb[fsgrids::bgbfield::BGBZ];
-   const Real By_N = nw.perb[fsgrids::bfield::PERBY] + nw.bgb[fsgrids::bgbfield::BGBY];
-   const Real perBy_S = sw.perb[fsgrids::bfield::PERBY];
-   const Real perBz_W = sw.perb[fsgrids::bfield::PERBZ];
-   const Real perBz_E = se.perb[fsgrids::bfield::PERBZ];
-   const Real perBy_N = nw.perb[fsgrids::bfield::PERBY];
-   Real Vy0 = sw.moments[fsgrids::moments::VY];
-   Real Vz0 = sw.moments[fsgrids::moments::VZ];
-
-   creal dBydx_S = sw.dperb[fsgrids::dperb::dPERBydx] + sw.bgb[fsgrids::bgbfield::dBGBydx];
-   creal dBydz_S = sw.dperb[fsgrids::dperb::dPERBydz] + sw.bgb[fsgrids::bgbfield::dBGBydz];
-   creal dBzdx_W = sw.dperb[fsgrids::dperb::dPERBzdx] + sw.bgb[fsgrids::bgbfield::dBGBzdx];
-   creal dBzdy_W = sw.dperb[fsgrids::dperb::dPERBzdy] + sw.bgb[fsgrids::bgbfield::dBGBzdy];
-   creal dBzdx_E = se.dperb[fsgrids::dperb::dPERBzdx] + se.bgb[fsgrids::bgbfield::dBGBzdx];
-   creal dBzdy_E = se.dperb[fsgrids::dperb::dPERBzdy] + se.bgb[fsgrids::bgbfield::dBGBzdy];
-   creal dBydx_N = nw.dperb[fsgrids::dperb::dPERBydx] + nw.bgb[fsgrids::bgbfield::dBGBydx];
-   creal dBydz_N = nw.dperb[fsgrids::dperb::dPERBydz] + nw.bgb[fsgrids::bgbfield::dBGBydz];
-   creal dperBydz_S = sw.dperb[fsgrids::dperb::dPERBydz];
-   creal dperBydz_N = nw.dperb[fsgrids::dperb::dPERBydz];
-   creal dperBzdy_W = sw.dperb[fsgrids::dperb::dPERBzdy];
-   creal dperBzdy_E = se.dperb[fsgrids::dperb::dPERBzdy];
-
-   // Ex and characteristic speeds on this cell:
-   // 1st order terms:
-   Real Ex_SW = By_S * Vz0 - Bz_W * Vy0;
-
-#ifndef FS_1ST_ORDER_SPACE
-   // 2nd order terms:
-   Ex_SW += +HALF * ((By_S - HALF * dBydz_S) * (-sw.dmoments[fsgrids::dmoments::dVzdy] - sw.dmoments[fsgrids::dmoments::dVzdz]) - dBydz_S * Vz0 + SIXTH * dBydx_S * sw.dmoments[fsgrids::dmoments::dVzdx]);
-   Ex_SW += -HALF * ((Bz_W - HALF * dBzdy_W) * (-sw.dmoments[fsgrids::dmoments::dVydy] - sw.dmoments[fsgrids::dmoments::dVydz]) - dBzdy_W * Vy0 + SIXTH * dBzdx_W * sw.dmoments[fsgrids::dmoments::dVydx]);
-#endif
-   size_t self = stencil.ooo();
-   size_t nbr = stencil.poo();
-   auto wavespeeds = calculateWaveSpeedYZDevice(perb, moments, dperb, dmoments, bgb, gridSpacing, rhomLimits, self, nbr, By_S,
-                                          Bz_W, dBydx_S, dBydz_S, dBzdx_W, dBzdy_W, MINUS, MINUS, parameters);
-   c_y = wavespeeds.minVelocity(parameters);
-   c_z = c_y;
-   ay_neg = max(ZERO, -Vy0 + c_y);
-   ay_pos = max(ZERO, +Vy0 + c_y);
-   az_neg = max(ZERO, -Vz0 + c_z);
-   az_pos = max(ZERO, +Vz0 + c_z);
-   maxV = max(maxV, wavespeeds.cflSpeed(Vy0, Vz0));
-
-   // Ex and characteristic speeds on SE neighbour:
-   Vy0 = se.moments[fsgrids::moments::VY];
-   Vz0 = se.moments[fsgrids::moments::VZ];
-
-   // 1st order terms:
-   Real Ex_SE = By_S * Vz0 - Bz_E * Vy0;
-
-#ifndef FS_1ST_ORDER_SPACE
-   // 2nd order terms:
-   Ex_SE += +HALF * ((By_S - HALF * dBydz_S) * (+se.dmoments[fsgrids::dmoments::dVzdy] - se.dmoments[fsgrids::dmoments::dVzdz]) - dBydz_S * Vz0 + SIXTH * dBydx_S * se.dmoments[fsgrids::dmoments::dVzdx]);
-   Ex_SE += -HALF * ((Bz_E + HALF * dBzdy_E) * (+se.dmoments[fsgrids::dmoments::dVydy] - se.dmoments[fsgrids::dmoments::dVydz]) + dBzdy_E * Vy0 + SIXTH * dBzdx_E * se.dmoments[fsgrids::dmoments::dVydx]);
-#endif
-
-   self = stencil.omo();
-   nbr = stencil.pmo();
-   wavespeeds = calculateWaveSpeedYZDevice(perb, moments, dperb, dmoments, bgb, gridSpacing, rhomLimits, self, nbr, By_S,
-                                     Bz_E, dBydx_S, dBydz_S, dBzdx_E, dBzdy_E, PLUS, MINUS, parameters);
-   c_y = wavespeeds.minVelocity(parameters);
-   c_z = c_y;
-   ay_neg = max(ay_neg, -Vy0 + c_y);
-   ay_pos = max(ay_pos, +Vy0 + c_y);
-   az_neg = max(az_neg, -Vz0 + c_z);
-   az_pos = max(az_pos, +Vz0 + c_z);
-   maxV = max(maxV, wavespeeds.cflSpeed(Vy0, Vz0));
-
-   // Ex and characteristic speeds on NW neighbour:
-   Vy0 = nw.moments[fsgrids::moments::VY];
-   Vz0 = nw.moments[fsgrids::moments::VZ];
-
-   // 1st order terms:
-   Real Ex_NW = By_N * Vz0 - Bz_W * Vy0;
-
-#ifndef FS_1ST_ORDER_SPACE
-   // 2nd order terms:
-   Ex_NW += +HALF * ((By_N + HALF * dBydz_N) * (-nw.dmoments[fsgrids::dmoments::dVzdy] + nw.dmoments[fsgrids::dmoments::dVzdz]) + dBydz_N * Vz0 + SIXTH * dBydx_N * nw.dmoments[fsgrids::dmoments::dVzdx]);
-   Ex_NW += -HALF * ((Bz_W - HALF * dBzdy_W) * (-nw.dmoments[fsgrids::dmoments::dVydy] + nw.dmoments[fsgrids::dmoments::dVydz]) - dBzdy_W * Vy0 + SIXTH * dBzdx_W * nw.dmoments[fsgrids::dmoments::dVydx]);
-#endif
-
-   self = stencil.oom();
-   nbr = stencil.pom();
-   wavespeeds = calculateWaveSpeedYZDevice(perb, moments, dperb, dmoments, bgb, gridSpacing, rhomLimits, self, nbr, By_N,
-                                     Bz_W, dBydx_N, dBydz_N, dBzdx_W, dBzdy_W, MINUS, PLUS, parameters);
-   c_y = wavespeeds.minVelocity(parameters);
-   c_z = c_y;
-   ay_neg = max(ay_neg, -Vy0 + c_y);
-   ay_pos = max(ay_pos, +Vy0 + c_y);
-   az_neg = max(az_neg, -Vz0 + c_z);
-   az_pos = max(az_pos, +Vz0 + c_z);
-   maxV = max(maxV, wavespeeds.cflSpeed(Vy0, Vz0));
-
-   // Ex and characteristic speeds on NE neighbour:
-   Vy0 = ne.moments[fsgrids::moments::VY];
-   Vz0 = ne.moments[fsgrids::moments::VZ];
-
-   // 1st order terms:
-   Real Ex_NE = By_N * Vz0 - Bz_E * Vy0;
-
-#ifndef FS_1ST_ORDER_SPACE
-   // 2nd order terms:
-   Ex_NE += +HALF * ((By_N + HALF * dBydz_N) *
-                         (+ne.dmoments[fsgrids::dmoments::dVzdy] + ne.dmoments[fsgrids::dmoments::dVzdz]) +
-                     dBydz_N * Vz0 + SIXTH * dBydx_N * ne.dmoments[fsgrids::dmoments::dVzdx]);
-   Ex_NE += -HALF * ((Bz_E + HALF * dBzdy_E) *
-                         (+ne.dmoments[fsgrids::dmoments::dVydy] + ne.dmoments[fsgrids::dmoments::dVydz]) +
-                     dBzdy_E * Vy0 + SIXTH * dBzdx_E * ne.dmoments[fsgrids::dmoments::dVydx]);
-#endif
-
-   self = stencil.omm();
-   nbr = stencil.pmm();
-   wavespeeds = calculateWaveSpeedYZDevice(perb, moments, dperb, dmoments, bgb, gridSpacing, rhomLimits, self, nbr, By_N,
-                                     Bz_E, dBydx_N, dBydz_N, dBzdx_E, dBzdy_E, PLUS, PLUS, parameters);
-   c_y = wavespeeds.minVelocity(parameters);
-   c_z = c_y;
-   ay_neg = max(ay_neg, -Vy0 + c_y);
-   ay_pos = max(ay_pos, +Vy0 + c_y);
-   az_neg = max(az_neg, -Vz0 + c_z);
-   az_pos = max(az_pos, +Vz0 + c_z);
-   maxV = max(maxV, wavespeeds.cflSpeed(Vy0, Vz0));
-
-   // Resistive terms
-   if (parameters.resistivity > 0) {
-      const std::array indices = {static_cast<size_t>(fsgrids::dperb::dPERBzdy),
-                                  static_cast<size_t>(fsgrids::dperb::dPERBydz)};
-      const std::array spacing = {gridSpacing[1], gridSpacing[2]};
-
-      Ex_SW += resistiveTermDevice(sw.bgb, sw.perb, sw.dperb, sw.moments[fsgrids::moments::RHOQ], indices, spacing, parameters);
-      Ex_SE += resistiveTermDevice(se.bgb, se.perb, se.dperb, se.moments[fsgrids::moments::RHOQ], indices, spacing, parameters);
-      Ex_NW += resistiveTermDevice(nw.bgb, nw.perb, nw.dperb, nw.moments[fsgrids::moments::RHOQ], indices, spacing, parameters);
-      Ex_NE += resistiveTermDevice(ne.bgb, ne.perb, ne.dperb, ne.moments[fsgrids::moments::RHOQ], indices, spacing, parameters);
-   }
-
-   // Hall terms
-   if (parameters.ohmHallTerm > 0) {
-      Ex_SW += ehall[ci.sw][fsgrids::ehall::EXHALL_000_100];
-      Ex_SE += ehall[ci.se][fsgrids::ehall::EXHALL_010_110];
-      Ex_NW += ehall[ci.nw][fsgrids::ehall::EXHALL_001_101];
-      Ex_NE += ehall[ci.ne][fsgrids::ehall::EXHALL_011_111];
-   }
-
-   // Electron pressure gradient terms
-   if (parameters.ohmGradPeTerm > 0) {
-      Ex_SW += egradpe[ci.sw][fsgrids::egradpe::EXGRADPE];
-      Ex_SE += egradpe[ci.se][fsgrids::egradpe::EXGRADPE];
-      Ex_NW += egradpe[ci.nw][fsgrids::egradpe::EXGRADPE];
-      Ex_NE += egradpe[ci.ne][fsgrids::egradpe::EXGRADPE];
-   }
-
-   // Calculate properly upwinded edge-averaged Ex:
-   const UpwindFieldDevice f(Ex_NE, Ex_SE, Ex_NW, Ex_SW, ay_pos, ay_neg, az_pos, az_neg, perBy_S, perBy_N, perBz_W, perBz_E,
-                       dperBydz_S, dperBydz_N, dperBzdy_W, dperBzdy_E, parameters);
+   #endif
    e[ci.sw][fsgrids::efield::EX] = f();
 
    if ((RKCase == RK_ORDER1) || (RKCase == RK_ORDER2_STEP2)) {
@@ -1261,6 +824,18 @@ __device__ void calculateEdgeElectricFieldXDevice(fsgrids::perbspan perb,
  * \param RKCase Element in the enum defining the Runge-Kutta method steps
  * \param gridSpacing fsgrid cell size in x,y,z
  */
+#ifdef USE_GPU
+__device__ void calculateEdgeElectricFieldY(fsgrids::perbspan perb,
+                                 fsgrids::constdperbspan dperb,
+                                 fsgrids::efieldspan e,
+                                 fsgrids::constehallspan ehall,
+                                 fsgrids::constegradpespan egradpe,
+                                 fsgrids::constmomentsspan moments,
+                                 fsgrids::constdmomentsspan dmoments,
+                                 fsgrids::constbgbspan bgb,
+                                 fsgrids::technicalspan technical, const fsgrid::FsStencil& stencil,
+                                 int32_t RKCase, const std::array<Real, 3>& gridSpacing, const DeviceParameters& parameters)
+#else
 void calculateEdgeElectricFieldY(fsgrids::perbspan perb,
                                  fsgrids::constdperbspan dperb,
                                  fsgrids::efieldspan e,
@@ -1270,7 +845,9 @@ void calculateEdgeElectricFieldY(fsgrids::perbspan perb,
                                  fsgrids::constdmomentsspan dmoments,
                                  fsgrids::constbgbspan bgb,
                                  fsgrids::technicalspan technical, const fsgrid::FsStencil& stencil,
-                                 int32_t RKCase, const std::array<Real, 3>& gridSpacing) {
+                                 int32_t RKCase, const std::array<Real, 3>& gridSpacing)
+#endif
+{
    fsdebugCheck(stencil, perb.size(), __FILE__, __LINE__);
 
    // An edge has four neighbouring spatial cells. Calculate
@@ -1329,9 +906,15 @@ void calculateEdgeElectricFieldY(fsgrids::perbspan perb,
 
    size_t self = stencil.ooo();
    size_t nbr = stencil.opo();
+   #ifdef USE_GPU
+   auto wavespeeds = calculateWaveSpeedXZ(perb, moments, dperb, dmoments, bgb, gridSpacing, rhomLimits, self, nbr, Bx_W,
+                                          Bz_S, dBxdy_W, dBxdz_W, dBzdx_S, dBzdy_S, MINUS, MINUS, parameters);
+   c_z = wavespeeds.minVelocity(parameters);
+   #else
    auto wavespeeds = calculateWaveSpeedXZ(perb, moments, dperb, dmoments, bgb, gridSpacing, rhomLimits, self, nbr, Bx_W,
                                           Bz_S, dBxdy_W, dBxdz_W, dBzdx_S, dBzdy_S, MINUS, MINUS);
    c_z = wavespeeds.minVelocity();
+   #endif
    c_x = c_z;
    az_neg = max(ZERO, -Vz0 + c_z);
    az_pos = max(ZERO, +Vz0 + c_z);
@@ -1354,9 +937,15 @@ void calculateEdgeElectricFieldY(fsgrids::perbspan perb,
 
    self = stencil.oom();
    nbr = stencil.opm();
+   #ifdef USE_GPU
+   wavespeeds = calculateWaveSpeedXZ(perb, moments, dperb, dmoments, bgb, gridSpacing, rhomLimits, self, nbr, Bx_E,
+                                     Bz_S, dBxdy_E, dBxdz_E, dBzdx_S, dBzdy_S, MINUS, PLUS, parameters);
+   c_z = wavespeeds.minVelocity(parameters);
+   #else
    wavespeeds = calculateWaveSpeedXZ(perb, moments, dperb, dmoments, bgb, gridSpacing, rhomLimits, self, nbr, Bx_E,
                                      Bz_S, dBxdy_E, dBxdz_E, dBzdx_S, dBzdy_S, MINUS, PLUS);
    c_z = wavespeeds.minVelocity();
+   #endif
    c_x = c_z;
    az_neg = max(az_neg, -Vz0 + c_z);
    az_pos = max(az_pos, +Vz0 + c_z);
@@ -1379,9 +968,15 @@ void calculateEdgeElectricFieldY(fsgrids::perbspan perb,
 
    self = stencil.moo();
    nbr = stencil.mpo();
+   #ifdef USE_GPU
+   wavespeeds = calculateWaveSpeedXZ(perb, moments, dperb, dmoments, bgb, gridSpacing, rhomLimits, self, nbr, Bx_W,
+                                     Bz_N, dBxdy_W, dBxdz_W, dBzdx_N, dBzdy_N, PLUS, MINUS, parameters);
+   c_z = wavespeeds.minVelocity(parameters);
+   #else
    wavespeeds = calculateWaveSpeedXZ(perb, moments, dperb, dmoments, bgb, gridSpacing, rhomLimits, self, nbr, Bx_W,
                                      Bz_N, dBxdy_W, dBxdz_W, dBzdx_N, dBzdy_N, PLUS, MINUS);
    c_z = wavespeeds.minVelocity();
+   #endif
    c_x = c_z;
    az_neg = max(az_neg, -Vz0 + c_z);
    az_pos = max(az_pos, +Vz0 + c_z);
@@ -1404,9 +999,15 @@ void calculateEdgeElectricFieldY(fsgrids::perbspan perb,
 
    self = stencil.mom();
    nbr = stencil.mpm();
+   #ifdef USE_GPU
+   wavespeeds = calculateWaveSpeedXZ(perb, moments, dperb, dmoments, bgb, gridSpacing, rhomLimits, self, nbr, Bx_E,
+                                     Bz_N, dBxdy_E, dBxdz_E, dBzdx_N, dBzdy_N, PLUS, PLUS, parameters);
+   c_z = wavespeeds.minVelocity(parameters);
+   #else
    wavespeeds = calculateWaveSpeedXZ(perb, moments, dperb, dmoments, bgb, gridSpacing, rhomLimits, self, nbr, Bx_E,
                                      Bz_N, dBxdy_E, dBxdz_E, dBzdx_N, dBzdy_N, PLUS, PLUS);
    c_z = wavespeeds.minVelocity();
+   #endif
    c_x = c_z;
    az_neg = max(az_neg, -Vz0 + c_z);
    az_pos = max(az_pos, +Vz0 + c_z);
@@ -1415,19 +1016,36 @@ void calculateEdgeElectricFieldY(fsgrids::perbspan perb,
    maxV = max(maxV, wavespeeds.cflSpeed(Vz0, Vx0));
 
    // Resistive terms
-   if (Parameters::resistivity > 0) {
+   #ifdef USE_GPU
+   if (parameters.resistivity > 0)
+   #else
+   if (Parameters::resistivity > 0)
+   #endif
+   {
       const std::array indices = {static_cast<size_t>(fsgrids::dperb::dPERBxdz),
                                   static_cast<size_t>(fsgrids::dperb::dPERBzdx)};
       const std::array spacing = {gridSpacing[2], gridSpacing[0]};
 
+      #ifdef USE_GPU
+      Ey_SW += resistiveTerm(sw.bgb, sw.perb, sw.dperb, sw.moments[fsgrids::moments::RHOQ], indices, spacing, parameters);
+      Ey_SE += resistiveTerm(se.bgb, se.perb, se.dperb, se.moments[fsgrids::moments::RHOQ], indices, spacing, parameters);
+      Ey_NW += resistiveTerm(nw.bgb, nw.perb, nw.dperb, nw.moments[fsgrids::moments::RHOQ], indices, spacing, parameters);
+      Ey_NE += resistiveTerm(ne.bgb, ne.perb, ne.dperb, ne.moments[fsgrids::moments::RHOQ], indices, spacing, parameters);
+      #else
       Ey_SW += resistiveTerm(sw.bgb, sw.perb, sw.dperb, sw.moments[fsgrids::moments::RHOQ], indices, spacing);
       Ey_SE += resistiveTerm(se.bgb, se.perb, se.dperb, se.moments[fsgrids::moments::RHOQ], indices, spacing);
       Ey_NW += resistiveTerm(nw.bgb, nw.perb, nw.dperb, nw.moments[fsgrids::moments::RHOQ], indices, spacing);
       Ey_NE += resistiveTerm(ne.bgb, ne.perb, ne.dperb, ne.moments[fsgrids::moments::RHOQ], indices, spacing);
+      #endif
    }
 
    // Hall terms
-   if (Parameters::ohmHallTerm > 0) {
+   #ifdef USE_GPU
+   if (parameters.ohmHallTerm > 0)
+   #else
+   if (Parameters::ohmHallTerm > 0)
+   #endif
+   {
       Ey_SW += ehall[ci.sw][fsgrids::ehall::EYHALL_000_010];
       Ey_SE += ehall[ci.se][fsgrids::ehall::EYHALL_001_011];
       Ey_NW += ehall[ci.nw][fsgrids::ehall::EYHALL_100_110];
@@ -1435,7 +1053,12 @@ void calculateEdgeElectricFieldY(fsgrids::perbspan perb,
    }
 
    // Electron pressure gradient terms
-   if (Parameters::ohmGradPeTerm > 0) {
+   #ifdef USE_GPU
+   if (parameters.ohmGradPeTerm > 0)
+   #else
+   if (Parameters::ohmGradPeTerm > 0)
+   #endif
+   {
       Ey_SW += egradpe[ci.sw][fsgrids::egradpe::EYGRADPE];
       Ey_SE += egradpe[ci.se][fsgrids::egradpe::EYGRADPE];
       Ey_NW += egradpe[ci.nw][fsgrids::egradpe::EYGRADPE];
@@ -1443,228 +1066,13 @@ void calculateEdgeElectricFieldY(fsgrids::perbspan perb,
    }
 
    // Calculate properly upwinded edge-averaged Ey:
+   #ifdef USE_GPU
+   const UpwindField f(Ey_NE, Ey_SE, Ey_NW, Ey_SW, az_pos, az_neg, ax_pos, ax_neg, perBz_S, perBz_N, perBx_W, perBx_E,
+                       dperBzdx_S, dperBzdx_N, dperBxdz_W, dperBxdz_E, parameters);
+   #else
    const UpwindField f(Ey_NE, Ey_SE, Ey_NW, Ey_SW, az_pos, az_neg, ax_pos, ax_neg, perBz_S, perBz_N, perBx_W, perBx_E,
                        dperBzdx_S, dperBzdx_N, dperBxdz_W, dperBxdz_E);
-   e[ci.sw][fsgrids::efield::EY] = f();
-
-   if ((RKCase == RK_ORDER1) || (RKCase == RK_ORDER2_STEP2)) {
-      // compute maximum timestep for fieldsolver in this cell (CFL=1)
-      Real min_dx = std::numeric_limits<Real>::max();
-      min_dx = min(min_dx, gridSpacing[0]);
-      min_dx = min(min_dx, gridSpacing[2]);
-      // update max allowed timestep for field propagation in this cell, which is the minimum of CFL=1 timesteps
-      if (maxV != ZERO) {
-         auto& maxFsDt = technical[stencil.ooo()].maxFsDt;
-         maxFsDt = min(maxFsDt, min_dx / maxV);
-      }
-   }
-}
-
-/*! \brief Low-level electric field propagation function.
- *
- * Computes the upwinded electric field Y component along the cell's corresponding edge as the cross product of B and V in the XZ plane. Also includes the calculation of the maximally allowed time step.
- *
- * Expects that the correct RHO and B fields are being passed, depending on the stage of the Runge-Kutta time stepping method.
- *
- * Note that the background B field is excluded from the diffusive term calculations because they are equivalent to a current term and the background field is curl-free.
- *
- * \param perb fsGrid holding the perturbed B quantities
- * \param dperb fsGrid holding the derivatives of perturbed B
- * \param e fsGrid holding the electric field
- * \param ehall fsGrid holding the Hall contributions to the electric field
- * \param egradpe fsGrid holding the electron pressure gradient E field
- * \param moments fsGrid holding the moment quantities
- * \param dmoments fsGrid holding the derviatives of moments
- * \param bgb fsGrid holding the background B quantities
- * \param technical fsGrid holding technical information (such as boundary types)
- * \param stencil current cell's fsgrid stencil
- * \param RKCase Element in the enum defining the Runge-Kutta method steps
- * \param gridSpacing fsgrid cell size in x,y,z
- */
-__device__ void calculateEdgeElectricFieldYDevice(fsgrids::perbspan perb,
-                                 fsgrids::constdperbspan dperb,
-                                 fsgrids::efieldspan e,
-                                 fsgrids::constehallspan ehall,
-                                 fsgrids::constegradpespan egradpe,
-                                 fsgrids::constmomentsspan moments,
-                                 fsgrids::constdmomentsspan dmoments,
-                                 fsgrids::constbgbspan bgb,
-                                 fsgrids::technicalspan technical, const fsgrid::FsStencil& stencil,
-                                 int32_t RKCase, const std::array<Real, 3>& gridSpacing, const DeviceParameters& parameters) {
-   fsdebugCheckDevice(stencil, perb.size(), __FILE__, __LINE__);
-
-   // An edge has four neighbouring spatial cells. Calculate
-   // electric field in each of the four cells per edge.
-   Real ax_pos, ax_neg; // Max. characteristic velocities to x-direction
-   Real az_pos, az_neg; // Max. characteristic velocities to z-direction
-   Real maxV = 0.0;     // Max velocity for CFL purposes
-   Real c_x, c_z;       // Wave speeds to xz-directions
-
-   const CardinalIndices ci{stencil.ooo(), stencil.oom(), stencil.moo(), stencil.mom()};
-   const DataArraysDevice sw{perb, dperb, moments, dmoments, bgb, ci.sw};
-   const DataArraysDevice se{perb, dperb, moments, dmoments, bgb, ci.se};
-   const DataArraysDevice nw{perb, dperb, moments, dmoments, bgb, ci.nw};
-   const DataArraysDevice ne{perb, dperb, moments, dmoments, bgb, ci.ne};
-
-   const auto rhomLimits = getRhomLimitsDevice({
-       sw.moments,
-       se.moments,
-       nw.moments,
-       ne.moments,
-   });
-   // Fetch required plasma parameters:
-   const Real Bz_S = sw.perb[fsgrids::bfield::PERBZ] + sw.bgb[fsgrids::bgbfield::BGBZ];
-   const Real Bx_W = sw.perb[fsgrids::bfield::PERBX] + sw.bgb[fsgrids::bgbfield::BGBX];
-   const Real Bx_E = se.perb[fsgrids::bfield::PERBX] + se.bgb[fsgrids::bgbfield::BGBX];
-   const Real Bz_N = nw.perb[fsgrids::bfield::PERBZ] + nw.bgb[fsgrids::bgbfield::BGBZ];
-   const Real perBz_S = sw.perb[fsgrids::bfield::PERBZ];
-   const Real perBx_W = sw.perb[fsgrids::bfield::PERBX];
-   const Real perBx_E = se.perb[fsgrids::bfield::PERBX];
-   const Real perBz_N = nw.perb[fsgrids::bfield::PERBZ];
-   Real Vx0 = sw.moments[fsgrids::moments::VX];
-   Real Vz0 = sw.moments[fsgrids::moments::VZ];
-
-   creal dBxdy_W = sw.dperb[fsgrids::dperb::dPERBxdy] + sw.bgb[fsgrids::bgbfield::dBGBxdy];
-   creal dBxdz_W = sw.dperb[fsgrids::dperb::dPERBxdz] + sw.bgb[fsgrids::bgbfield::dBGBxdz];
-   creal dBzdx_S = sw.dperb[fsgrids::dperb::dPERBzdx] + sw.bgb[fsgrids::bgbfield::dBGBzdx];
-   creal dBzdy_S = sw.dperb[fsgrids::dperb::dPERBzdy] + sw.bgb[fsgrids::bgbfield::dBGBzdy];
-   creal dBxdy_E = se.dperb[fsgrids::dperb::dPERBxdy] + se.bgb[fsgrids::bgbfield::dBGBxdy];
-   creal dBxdz_E = se.dperb[fsgrids::dperb::dPERBxdz] + se.bgb[fsgrids::bgbfield::dBGBxdz];
-   creal dBzdx_N = nw.dperb[fsgrids::dperb::dPERBzdx] + nw.bgb[fsgrids::bgbfield::dBGBzdx];
-   creal dBzdy_N = nw.dperb[fsgrids::dperb::dPERBzdy] + nw.bgb[fsgrids::bgbfield::dBGBzdy];
-   creal dperBzdx_S = sw.dperb[fsgrids::dperb::dPERBzdx];
-   creal dperBzdx_N = nw.dperb[fsgrids::dperb::dPERBzdx];
-   creal dperBxdz_W = sw.dperb[fsgrids::dperb::dPERBxdz];
-   creal dperBxdz_E = se.dperb[fsgrids::dperb::dPERBxdz];
-
-   // Ey and characteristic speeds on this cell:
-   // 1st order terms:
-   Real Ey_SW = Bz_S * Vx0 - Bx_W * Vz0;
-
-#ifndef FS_1ST_ORDER_SPACE
-   // 2nd order terms
-   Ey_SW += +HALF * ((Bz_S - HALF * dBzdx_S) * (-sw.dmoments[fsgrids::dmoments::dVxdx] - sw.dmoments[fsgrids::dmoments::dVxdz]) - dBzdx_S * Vx0 + SIXTH * dBzdy_S * sw.dmoments[fsgrids::dmoments::dVxdy]);
-   Ey_SW += -HALF * ((Bx_W - HALF * dBxdz_W) * (-sw.dmoments[fsgrids::dmoments::dVzdx] - sw.dmoments[fsgrids::dmoments::dVzdz]) - dBxdz_W * Vz0 + SIXTH * dBxdy_W * sw.dmoments[fsgrids::dmoments::dVzdy]);
-#endif
-
-   size_t self = stencil.ooo();
-   size_t nbr = stencil.opo();
-   auto wavespeeds = calculateWaveSpeedXZDevice(perb, moments, dperb, dmoments, bgb, gridSpacing, rhomLimits, self, nbr, Bx_W,
-                                          Bz_S, dBxdy_W, dBxdz_W, dBzdx_S, dBzdy_S, MINUS, MINUS, parameters);
-   c_z = wavespeeds.minVelocity(parameters);
-   c_x = c_z;
-   az_neg = max(ZERO, -Vz0 + c_z);
-   az_pos = max(ZERO, +Vz0 + c_z);
-   ax_neg = max(ZERO, -Vx0 + c_x);
-   ax_pos = max(ZERO, +Vx0 + c_x);
-   maxV = max(maxV, wavespeeds.cflSpeed(Vz0, Vx0));
-
-   // Ey and characteristic speeds on SE neighbour:
-   Vx0 = se.moments[fsgrids::moments::VX];
-   Vz0 = se.moments[fsgrids::moments::VZ];
-
-   // 1st order terms:
-   Real Ey_SE = Bz_S * Vx0 - Bx_E * Vz0;
-
-#ifndef FS_1ST_ORDER_SPACE
-   // 2nd order terms:
-   Ey_SE += +HALF * ((Bz_S - HALF * dBzdx_S) * (-se.dmoments[fsgrids::dmoments::dVxdx] + se.dmoments[fsgrids::dmoments::dVxdz]) - dBzdx_S * Vx0 + SIXTH * dBzdy_S * se.dmoments[fsgrids::dmoments::dVxdy]);
-   Ey_SE += -HALF * ((Bx_E + HALF * dBxdz_E) * (-se.dmoments[fsgrids::dmoments::dVzdx] + se.dmoments[fsgrids::dmoments::dVzdz]) + dBxdz_E * Vz0 + SIXTH * dBxdy_E * se.dmoments[fsgrids::dmoments::dVzdy]);
-#endif
-
-   self = stencil.oom();
-   nbr = stencil.opm();
-   wavespeeds = calculateWaveSpeedXZDevice(perb, moments, dperb, dmoments, bgb, gridSpacing, rhomLimits, self, nbr, Bx_E,
-                                     Bz_S, dBxdy_E, dBxdz_E, dBzdx_S, dBzdy_S, MINUS, PLUS, parameters);
-   c_z = wavespeeds.minVelocity(parameters);
-   c_x = c_z;
-   az_neg = max(az_neg, -Vz0 + c_z);
-   az_pos = max(az_pos, +Vz0 + c_z);
-   ax_neg = max(ax_neg, -Vx0 + c_x);
-   ax_pos = max(ax_pos, +Vx0 + c_x);
-   maxV = max(maxV, wavespeeds.cflSpeed(Vz0, Vx0));
-
-   // Ey and characteristic speeds on NW neighbour:
-   Vz0 = nw.moments[fsgrids::moments::VZ];
-   Vx0 = nw.moments[fsgrids::moments::VX];
-
-   // 1st order terms:
-   Real Ey_NW = Bz_N * Vx0 - Bx_W * Vz0;
-
-#ifndef FS_1ST_ORDER_SPACE
-   // 2nd order terms:
-   Ey_NW += +HALF * ((Bz_N + HALF * dBzdx_N) * (+nw.dmoments[fsgrids::dmoments::dVxdx] - nw.dmoments[fsgrids::dmoments::dVxdz]) + dBzdx_N * Vx0 + SIXTH * dBzdy_N * nw.dmoments[fsgrids::dmoments::dVxdy]);
-   Ey_NW += -HALF * ((Bx_W - HALF * dBxdz_W) * (+nw.dmoments[fsgrids::dmoments::dVzdx] - nw.dmoments[fsgrids::dmoments::dVzdz]) - dBxdz_W * Vz0 + SIXTH * dBxdy_W * nw.dmoments[fsgrids::dmoments::dVzdy]);
-#endif
-
-   self = stencil.moo();
-   nbr = stencil.mpo();
-   wavespeeds = calculateWaveSpeedXZDevice(perb, moments, dperb, dmoments, bgb, gridSpacing, rhomLimits, self, nbr, Bx_W,
-                                     Bz_N, dBxdy_W, dBxdz_W, dBzdx_N, dBzdy_N, PLUS, MINUS, parameters);
-   c_z = wavespeeds.minVelocity(parameters);
-   c_x = c_z;
-   az_neg = max(az_neg, -Vz0 + c_z);
-   az_pos = max(az_pos, +Vz0 + c_z);
-   ax_neg = max(ax_neg, -Vx0 + c_x);
-   ax_pos = max(ax_pos, +Vx0 + c_x);
-   maxV = max(maxV, wavespeeds.cflSpeed(Vz0, Vx0));
-
-   // Ey and characteristic speeds on NE neighbour:
-   Vz0 = ne.moments[fsgrids::moments::VZ];
-   Vx0 = ne.moments[fsgrids::moments::VX];
-
-   // 1st order terms:
-   Real Ey_NE = Bz_N * Vx0 - Bx_E * Vz0;
-
-#ifndef FS_1ST_ORDER_SPACE
-   // 2nd order terms:
-   Ey_NE += +HALF * ((Bz_N + HALF * dBzdx_N) * (+ne.dmoments[fsgrids::dmoments::dVxdx] + ne.dmoments[fsgrids::dmoments::dVxdz]) + dBzdx_N * Vx0 + SIXTH * dBzdy_N * ne.dmoments[fsgrids::dmoments::dVxdy]);
-   Ey_NE += -HALF * ((Bx_E + HALF * dBxdz_E) * (+ne.dmoments[fsgrids::dmoments::dVzdx] + ne.dmoments[fsgrids::dmoments::dVzdz]) + dBxdz_E * Vz0 + SIXTH * dBxdy_E * ne.dmoments[fsgrids::dmoments::dVzdy]);
-#endif
-
-   self = stencil.mom();
-   nbr = stencil.mpm();
-   wavespeeds = calculateWaveSpeedXZDevice(perb, moments, dperb, dmoments, bgb, gridSpacing, rhomLimits, self, nbr, Bx_E,
-                                     Bz_N, dBxdy_E, dBxdz_E, dBzdx_N, dBzdy_N, PLUS, PLUS, parameters);
-   c_z = wavespeeds.minVelocity(parameters);
-   c_x = c_z;
-   az_neg = max(az_neg, -Vz0 + c_z);
-   az_pos = max(az_pos, +Vz0 + c_z);
-   ax_neg = max(ax_neg, -Vx0 + c_x);
-   ax_pos = max(ax_pos, +Vx0 + c_x);
-   maxV = max(maxV, wavespeeds.cflSpeed(Vz0, Vx0));
-
-   // Resistive terms
-   if (parameters.resistivity > 0) {
-      const std::array indices = {static_cast<size_t>(fsgrids::dperb::dPERBxdz),
-                                  static_cast<size_t>(fsgrids::dperb::dPERBzdx)};
-      const std::array spacing = {gridSpacing[2], gridSpacing[0]};
-
-      Ey_SW += resistiveTermDevice(sw.bgb, sw.perb, sw.dperb, sw.moments[fsgrids::moments::RHOQ], indices, spacing, parameters);
-      Ey_SE += resistiveTermDevice(se.bgb, se.perb, se.dperb, se.moments[fsgrids::moments::RHOQ], indices, spacing, parameters);
-      Ey_NW += resistiveTermDevice(nw.bgb, nw.perb, nw.dperb, nw.moments[fsgrids::moments::RHOQ], indices, spacing, parameters);
-      Ey_NE += resistiveTermDevice(ne.bgb, ne.perb, ne.dperb, ne.moments[fsgrids::moments::RHOQ], indices, spacing, parameters);
-   }
-
-   // Hall terms
-   if (parameters.ohmHallTerm > 0) {
-      Ey_SW += ehall[ci.sw][fsgrids::ehall::EYHALL_000_010];
-      Ey_SE += ehall[ci.se][fsgrids::ehall::EYHALL_001_011];
-      Ey_NW += ehall[ci.nw][fsgrids::ehall::EYHALL_100_110];
-      Ey_NE += ehall[ci.ne][fsgrids::ehall::EYHALL_101_111];
-   }
-
-   // Electron pressure gradient terms
-   if (parameters.ohmGradPeTerm > 0) {
-      Ey_SW += egradpe[ci.sw][fsgrids::egradpe::EYGRADPE];
-      Ey_SE += egradpe[ci.se][fsgrids::egradpe::EYGRADPE];
-      Ey_NW += egradpe[ci.nw][fsgrids::egradpe::EYGRADPE];
-      Ey_NE += egradpe[ci.ne][fsgrids::egradpe::EYGRADPE];
-   }
-
-   // Calculate properly upwinded edge-averaged Ey:
-   const UpwindFieldDevice f(Ey_NE, Ey_SE, Ey_NW, Ey_SW, az_pos, az_neg, ax_pos, ax_neg, perBz_S, perBz_N, perBx_W, perBx_E,
-                       dperBzdx_S, dperBzdx_N, dperBxdz_W, dperBxdz_E, parameters);
+   #endif;
    e[ci.sw][fsgrids::efield::EY] = f();
 
    if ((RKCase == RK_ORDER1) || (RKCase == RK_ORDER2_STEP2)) {
@@ -1701,6 +1109,18 @@ __device__ void calculateEdgeElectricFieldYDevice(fsgrids::perbspan perb,
  * \param RKCase Element in the enum defining the Runge-Kutta method steps
  * \param gridSpacing fsgrid cell size in x,y,z
  */
+#ifdef USE_GPU
+__device__ void calculateEdgeElectricFieldZ(fsgrids::perbspan perb,
+                                 fsgrids::constdperbspan dperb,
+                                 fsgrids::efieldspan e,
+                                 fsgrids::constehallspan ehall,
+                                 fsgrids::constegradpespan egradpe,
+                                 fsgrids::constmomentsspan moments,
+                                 fsgrids::constdmomentsspan dmoments,
+                                 fsgrids::constbgbspan bgb,
+                                 fsgrids::technicalspan technical, const fsgrid::FsStencil& stencil,
+                                 int32_t RKCase, const std::array<Real, 3>& gridSpacing, const DeviceParameters& parameters)
+#else
 void calculateEdgeElectricFieldZ(fsgrids::perbspan perb,
                                  fsgrids::constdperbspan dperb,
                                  fsgrids::efieldspan e,
@@ -1710,7 +1130,9 @@ void calculateEdgeElectricFieldZ(fsgrids::perbspan perb,
                                  fsgrids::constdmomentsspan dmoments,
                                  fsgrids::constbgbspan bgb,
                                  fsgrids::technicalspan technical, const fsgrid::FsStencil& stencil,
-                                 int32_t RKCase, const std::array<Real, 3>& gridSpacing) {
+                                 int32_t RKCase, const std::array<Real, 3>& gridSpacing)
+#endif
+{
    fsdebugCheck(stencil, perb.size(), __FILE__, __LINE__);
 
    // An edge has four neighbouring spatial cells. Calculate
@@ -1770,9 +1192,15 @@ void calculateEdgeElectricFieldZ(fsgrids::perbspan perb,
 
    size_t self = stencil.ooo();
    size_t nbr = stencil.oop();
+   #ifdef USE_GPU
+   auto wavespeeds = calculateWaveSpeedXY(perb, moments, dperb, dmoments, bgb, gridSpacing, rhomLimits, self, nbr, Bx_S,
+                                          By_W, dBxdy_S, dBxdz_S, dBydx_W, dBydz_W, MINUS, MINUS, parameters);
+   c_x = wavespeeds.minVelocity(parameters);
+   #else
    auto wavespeeds = calculateWaveSpeedXY(perb, moments, dperb, dmoments, bgb, gridSpacing, rhomLimits, self, nbr, Bx_S,
                                           By_W, dBxdy_S, dBxdz_S, dBydx_W, dBydz_W, MINUS, MINUS);
    c_x = wavespeeds.minVelocity();
+   #endif
    c_y = c_x;
    ax_neg = max(ZERO, -Vx0 + c_x);
    ax_pos = max(ZERO, +Vx0 + c_x);
@@ -1795,9 +1223,15 @@ void calculateEdgeElectricFieldZ(fsgrids::perbspan perb,
 
    self = stencil.moo();
    nbr = stencil.mop();
+   #ifdef USE_GPU
+   wavespeeds = calculateWaveSpeedXY(perb, moments, dperb, dmoments, bgb, gridSpacing, rhomLimits, self, nbr, Bx_S,
+                                     By_E, dBxdy_S, dBxdz_S, dBydx_E, dBydz_E, PLUS, MINUS, parameters);
+   c_x = wavespeeds.minVelocity(parameters);
+   #else
    wavespeeds = calculateWaveSpeedXY(perb, moments, dperb, dmoments, bgb, gridSpacing, rhomLimits, self, nbr, Bx_S,
                                      By_E, dBxdy_S, dBxdz_S, dBydx_E, dBydz_E, PLUS, MINUS);
    c_x = wavespeeds.minVelocity();
+   #endif
    c_y = c_x;
    ax_neg = max(ax_neg, -Vx0 + c_x);
    ax_pos = max(ax_pos, +Vx0 + c_x);
@@ -1820,9 +1254,15 @@ void calculateEdgeElectricFieldZ(fsgrids::perbspan perb,
 
    self = stencil.omo();
    nbr = stencil.omp();
+   #ifdef USE_GPU
+   wavespeeds = calculateWaveSpeedXY(perb, moments, dperb, dmoments, bgb, gridSpacing, rhomLimits, self, nbr, Bx_N,
+                                     By_W, dBxdy_N, dBxdz_N, dBydx_W, dBydz_W, MINUS, PLUS, parameters);
+   c_x = wavespeeds.minVelocity(parameters);
+   #else
    wavespeeds = calculateWaveSpeedXY(perb, moments, dperb, dmoments, bgb, gridSpacing, rhomLimits, self, nbr, Bx_N,
                                      By_W, dBxdy_N, dBxdz_N, dBydx_W, dBydz_W, MINUS, PLUS);
    c_x = wavespeeds.minVelocity();
+   #endif
    c_y = c_x;
    ax_neg = max(ax_neg, -Vx0 + c_x);
    ax_pos = max(ax_pos, +Vx0 + c_x);
@@ -1845,9 +1285,15 @@ void calculateEdgeElectricFieldZ(fsgrids::perbspan perb,
 
    self = stencil.mmo();
    nbr = stencil.mmp();
+   #ifdef USE_GPU
+   wavespeeds = calculateWaveSpeedXY(perb, moments, dperb, dmoments, bgb, gridSpacing, rhomLimits, self, nbr, Bx_N,
+                                     By_E, dBxdy_N, dBxdz_N, dBydx_E, dBydz_E, PLUS, PLUS, parameters);
+   c_x = wavespeeds.minVelocity(parameters);
+   #else
    wavespeeds = calculateWaveSpeedXY(perb, moments, dperb, dmoments, bgb, gridSpacing, rhomLimits, self, nbr, Bx_N,
                                      By_E, dBxdy_N, dBxdz_N, dBydx_E, dBydz_E, PLUS, PLUS);
    c_x = wavespeeds.minVelocity();
+   #endif
    c_y = c_x;
    ax_neg = max(ax_neg, -Vx0 + c_x);
    ax_pos = max(ax_pos, +Vx0 + c_x);
@@ -1856,19 +1302,36 @@ void calculateEdgeElectricFieldZ(fsgrids::perbspan perb,
    maxV = max(maxV, wavespeeds.cflSpeed(Vx0, Vy0));
 
    // Resistive terms
-   if (Parameters::resistivity > 0) {
+   #ifdef USE_GPU
+   if (parameters.resistivity > 0)
+   #else
+   if (Parameters::resistivity > 0)
+   #endif
+   {
       const std::array indices = {static_cast<size_t>(fsgrids::dperb::dPERBydx),
                                   static_cast<size_t>(fsgrids::dperb::dPERBxdy)};
       const std::array spacing = {gridSpacing[0], gridSpacing[1]};
 
+      #ifdef USE_GPU
+      Ez_SW += resistiveTerm(sw.bgb, sw.perb, sw.dperb, sw.moments[fsgrids::moments::RHOQ], indices, spacing, parameters);
+      Ez_SE += resistiveTerm(se.bgb, se.perb, se.dperb, se.moments[fsgrids::moments::RHOQ], indices, spacing, parameters);
+      Ez_NW += resistiveTerm(nw.bgb, nw.perb, nw.dperb, nw.moments[fsgrids::moments::RHOQ], indices, spacing, parameters);
+      Ez_NE += resistiveTerm(ne.bgb, ne.perb, ne.dperb, ne.moments[fsgrids::moments::RHOQ], indices, spacing, parameters);
+      #else
       Ez_SW += resistiveTerm(sw.bgb, sw.perb, sw.dperb, sw.moments[fsgrids::moments::RHOQ], indices, spacing);
       Ez_SE += resistiveTerm(se.bgb, se.perb, se.dperb, se.moments[fsgrids::moments::RHOQ], indices, spacing);
       Ez_NW += resistiveTerm(nw.bgb, nw.perb, nw.dperb, nw.moments[fsgrids::moments::RHOQ], indices, spacing);
       Ez_NE += resistiveTerm(ne.bgb, ne.perb, ne.dperb, ne.moments[fsgrids::moments::RHOQ], indices, spacing);
+      #endif
    }
 
    // Hall terms
-   if (Parameters::ohmHallTerm > 0) {
+   #ifdef USE_GPU
+   if (parameters.ohmHallTerm > 0)
+   #else
+   if (Parameters::ohmHallTerm > 0)
+   #endif
+   {
       Ez_SW += ehall[ci.sw][fsgrids::ehall::EZHALL_000_001];
       Ez_SE += ehall[ci.se][fsgrids::ehall::EZHALL_100_101];
       Ez_NW += ehall[ci.nw][fsgrids::ehall::EZHALL_010_011];
@@ -1876,7 +1339,12 @@ void calculateEdgeElectricFieldZ(fsgrids::perbspan perb,
    }
 
    // Electron pressure gradient terms
-   if (Parameters::ohmGradPeTerm > 0) {
+   #ifdef USE_GPU
+   if (parameters.ohmGradPeTerm > 0)
+   #else
+   if (Parameters::ohmGradPeTerm > 0)
+   #endif
+   {
       Ez_SW += egradpe[ci.sw][fsgrids::egradpe::EZGRADPE];
       Ez_SE += egradpe[ci.se][fsgrids::egradpe::EZGRADPE];
       Ez_NW += egradpe[ci.nw][fsgrids::egradpe::EZGRADPE];
@@ -1884,8 +1352,13 @@ void calculateEdgeElectricFieldZ(fsgrids::perbspan perb,
    }
 
    // Calculate properly upwinded edge-averaged Ez:
+   #ifdef USE_GPU
+   const UpwindField f(Ez_NE, Ez_SE, Ez_NW, Ez_SW, ax_pos, ax_neg, ay_pos, ay_neg, perBx_S, perBx_N, perBy_W, perBy_E,
+                       dperBxdy_S, dperBxdy_N, dperBydx_W, dperBydx_E, parameters);
+   #else
    const UpwindField f(Ez_NE, Ez_SE, Ez_NW, Ez_SW, ax_pos, ax_neg, ay_pos, ay_neg, perBx_S, perBx_N, perBy_W, perBy_E,
                        dperBxdy_S, dperBxdy_N, dperBydx_W, dperBydx_E);
+   #endif
    e[ci.sw][fsgrids::efield::EZ] = f();
 
    if ((RKCase == RK_ORDER1) || (RKCase == RK_ORDER2_STEP2)) {
@@ -1898,288 +1371,6 @@ void calculateEdgeElectricFieldZ(fsgrids::perbspan perb,
          auto& maxFsDt = technical[stencil.ooo()].maxFsDt;
          maxFsDt = min(maxFsDt, min_dx / maxV);
       }
-   }
-}
-
-/*! \brief Low-level electric field propagation function.
- *
- * Computes the upwinded electric field Z component along the cell's corresponding edge as the cross product of B and V in the XY plane. Also includes the calculation of the maximally allowed time step.
- *
- * Expects that the correct RHO and B fields are being passed, depending on the stage of the Runge-Kutta time stepping method.
- *
- * Note that the background B field is excluded from the diffusive term calculations because they are equivalent to a current term and the background field is curl-free.
- *
- * \param perb fsGrid holding the perturbed B quantities
- * \param dperb fsGrid holding the derivatives of perturbed B
- * \param e fsGrid holding the electric field
- * \param ehall fsGrid holding the Hall contributions to the electric field
- * \param egradpe fsGrid holding the electron pressure gradient E field
- * \param moments fsGrid holding the moment quantities
- * \param dmoments fsGrid holding the derviatives of moments
- * \param bgb fsGrid holding the background B quantities
- * \param technical fsGrid holding technical information (such as boundary types)
- * \param stencil current cell's fsgrid stencil
- * \param RKCase Element in the enum defining the Runge-Kutta method steps
- * \param gridSpacing fsgrid cell size in x,y,z
- */
-__device__ void calculateEdgeElectricFieldZDevice(fsgrids::perbspan perb,
-                                 fsgrids::constdperbspan dperb,
-                                 fsgrids::efieldspan e,
-                                 fsgrids::constehallspan ehall,
-                                 fsgrids::constegradpespan egradpe,
-                                 fsgrids::constmomentsspan moments,
-                                 fsgrids::constdmomentsspan dmoments,
-                                 fsgrids::constbgbspan bgb,
-                                 fsgrids::technicalspan technical, const fsgrid::FsStencil& stencil,
-                                 int32_t RKCase, const std::array<Real, 3>& gridSpacing, const DeviceParameters& parameters) {
-   fsdebugCheckDevice(stencil, perb.size(), __FILE__, __LINE__);
-
-   // An edge has four neighbouring spatial cells. Calculate
-   // electric field in each of the four cells per edge.
-   Real ax_pos, ax_neg; // Max. characteristic velocities to x-direction
-   Real ay_pos, ay_neg; // Max. characteristic velocities to y-direction
-   Real maxV = 0.0;     // Max velocity for CFL purposes
-   Real c_x, c_y;       // Characteristic speeds to xy-directions
-
-   const CardinalIndices ci{stencil.ooo(), stencil.moo(), stencil.omo(), stencil.mmo()};
-   const DataArraysDevice sw{perb, dperb, moments, dmoments, bgb, ci.sw};
-   const DataArraysDevice se{perb, dperb, moments, dmoments, bgb, ci.se};
-   const DataArraysDevice nw{perb, dperb, moments, dmoments, bgb, ci.nw};
-   const DataArraysDevice ne{perb, dperb, moments, dmoments, bgb, ci.ne};
-
-   const auto rhomLimits = getRhomLimitsDevice({
-       sw.moments,
-       se.moments,
-       nw.moments,
-       ne.moments,
-   });
-
-   // Fetch needed plasma parameters/derivatives from the four cells:
-   const Real Bx_S = sw.perb[fsgrids::bfield::PERBX] + sw.bgb[fsgrids::bgbfield::BGBX];
-   const Real By_W = sw.perb[fsgrids::bfield::PERBY] + sw.bgb[fsgrids::bgbfield::BGBY];
-   const Real By_E = se.perb[fsgrids::bfield::PERBY] + se.bgb[fsgrids::bgbfield::BGBY];
-   const Real Bx_N = nw.perb[fsgrids::bfield::PERBX] + nw.bgb[fsgrids::bgbfield::BGBX];
-   const Real perBx_S = sw.perb[fsgrids::bfield::PERBX];
-   const Real perBy_W = sw.perb[fsgrids::bfield::PERBY];
-   const Real perBy_E = se.perb[fsgrids::bfield::PERBY];
-   const Real perBx_N = nw.perb[fsgrids::bfield::PERBX];
-   Real Vx0 = sw.moments[fsgrids::moments::VX];
-   Real Vy0 = sw.moments[fsgrids::moments::VY];
-
-   creal dBxdy_S = sw.dperb[fsgrids::dperb::dPERBxdy] + sw.bgb[fsgrids::bgbfield::dBGBxdy];
-   creal dBxdz_S = sw.dperb[fsgrids::dperb::dPERBxdz] + sw.bgb[fsgrids::bgbfield::dBGBxdz];
-   creal dBydx_W = sw.dperb[fsgrids::dperb::dPERBydx] + sw.bgb[fsgrids::bgbfield::dBGBydx];
-   creal dBydz_W = sw.dperb[fsgrids::dperb::dPERBydz] + sw.bgb[fsgrids::bgbfield::dBGBydz];
-   creal dBydx_E = se.dperb[fsgrids::dperb::dPERBydx] + se.bgb[fsgrids::bgbfield::dBGBydx];
-   creal dBydz_E = se.dperb[fsgrids::dperb::dPERBydz] + se.bgb[fsgrids::bgbfield::dBGBydz];
-   creal dBxdy_N = nw.dperb[fsgrids::dperb::dPERBxdy] + nw.bgb[fsgrids::bgbfield::dBGBxdy];
-   creal dBxdz_N = nw.dperb[fsgrids::dperb::dPERBxdz] + nw.bgb[fsgrids::bgbfield::dBGBxdz];
-   creal dperBxdy_S = sw.dperb[fsgrids::dperb::dPERBxdy];
-   creal dperBxdy_N = nw.dperb[fsgrids::dperb::dPERBxdy];
-   creal dperBydx_W = sw.dperb[fsgrids::dperb::dPERBydx];
-   creal dperBydx_E = se.dperb[fsgrids::dperb::dPERBydx];
-
-   // Ez and characteristic speeds on SW cell:
-   // 1st order terms:
-   Real Ez_SW = Bx_S * Vy0 - By_W * Vx0;
-
-#ifndef FS_1ST_ORDER_SPACE
-   // 2nd order terms:
-   Ez_SW += +HALF * ((Bx_S - HALF * dBxdy_S) * (-sw.dmoments[fsgrids::dmoments::dVydx] - sw.dmoments[fsgrids::dmoments::dVydy]) - dBxdy_S * Vy0 + SIXTH * dBxdz_S * sw.dmoments[fsgrids::dmoments::dVydz]);
-   Ez_SW += -HALF * ((By_W - HALF * dBydx_W) * (-sw.dmoments[fsgrids::dmoments::dVxdx] - sw.dmoments[fsgrids::dmoments::dVxdy]) - dBydx_W * Vx0 + SIXTH * dBydz_W * sw.dmoments[fsgrids::dmoments::dVxdz]);
-#endif
-
-   size_t self = stencil.ooo();
-   size_t nbr = stencil.oop();
-   auto wavespeeds = calculateWaveSpeedXYDevice(perb, moments, dperb, dmoments, bgb, gridSpacing, rhomLimits, self, nbr, Bx_S,
-                                          By_W, dBxdy_S, dBxdz_S, dBydx_W, dBydz_W, MINUS, MINUS, parameters);
-   c_x = wavespeeds.minVelocity(parameters);
-   c_y = c_x;
-   ax_neg = max(ZERO, -Vx0 + c_x);
-   ax_pos = max(ZERO, +Vx0 + c_x);
-   ay_neg = max(ZERO, -Vy0 + c_y);
-   ay_pos = max(ZERO, +Vy0 + c_y);
-   maxV = max(maxV, wavespeeds.cflSpeed(Vx0, Vy0));
-
-   // Ez and characteristic speeds on SE cell:
-   Vx0 = se.moments[fsgrids::moments::VX];
-   Vy0 = se.moments[fsgrids::moments::VY];
-
-   // 1st order terms:
-   Real Ez_SE = Bx_S * Vy0 - By_E * Vx0;
-
-#ifndef FS_1ST_ORDER_SPACE
-   // 2nd order terms:
-   Ez_SE += +HALF * ((Bx_S - HALF * dBxdy_S) * (+se.dmoments[fsgrids::dmoments::dVydx] - se.dmoments[fsgrids::dmoments::dVydy]) - dBxdy_S * Vy0 + SIXTH * dBxdz_S * se.dmoments[fsgrids::dmoments::dVydz]);
-   Ez_SE += -HALF * ((By_E + HALF * dBydx_E) * (+se.dmoments[fsgrids::dmoments::dVxdx] - se.dmoments[fsgrids::dmoments::dVxdy]) + dBydx_E * Vx0 + SIXTH * dBydz_E * se.dmoments[fsgrids::dmoments::dVxdz]);
-#endif
-
-   self = stencil.moo();
-   nbr = stencil.mop();
-   wavespeeds = calculateWaveSpeedXYDevice(perb, moments, dperb, dmoments, bgb, gridSpacing, rhomLimits, self, nbr, Bx_S,
-                                     By_E, dBxdy_S, dBxdz_S, dBydx_E, dBydz_E, PLUS, MINUS, parameters);
-   c_x = wavespeeds.minVelocity(parameters);
-   c_y = c_x;
-   ax_neg = max(ax_neg, -Vx0 + c_x);
-   ax_pos = max(ax_pos, +Vx0 + c_x);
-   ay_neg = max(ay_neg, -Vy0 + c_y);
-   ay_pos = max(ay_pos, +Vy0 + c_y);
-   maxV = max(maxV, wavespeeds.cflSpeed(Vx0, Vy0));
-
-   // Ez and characteristic speeds on NW cell:
-   Vx0 = nw.moments[fsgrids::moments::VX];
-   Vy0 = nw.moments[fsgrids::moments::VY];
-
-   // 1st order terms:
-   Real Ez_NW = Bx_N * Vy0 - By_W * Vx0;
-
-#ifndef FS_1ST_ORDER_SPACE
-   // 2nd order terms:
-   Ez_NW += +HALF * ((Bx_N + HALF * dBxdy_N) * (-nw.dmoments[fsgrids::dmoments::dVydx] + nw.dmoments[fsgrids::dmoments::dVydy]) + dBxdy_N * Vy0 + SIXTH * dBxdz_N * nw.dmoments[fsgrids::dmoments::dVydz]);
-   Ez_NW += -HALF * ((By_W - HALF * dBydx_W) * (-nw.dmoments[fsgrids::dmoments::dVxdx] + nw.dmoments[fsgrids::dmoments::dVxdy]) - dBydx_W * Vx0 + SIXTH * dBydz_W * nw.dmoments[fsgrids::dmoments::dVxdz]);
-#endif
-
-   self = stencil.omo();
-   nbr = stencil.omp();
-   wavespeeds = calculateWaveSpeedXYDevice(perb, moments, dperb, dmoments, bgb, gridSpacing, rhomLimits, self, nbr, Bx_N,
-                                     By_W, dBxdy_N, dBxdz_N, dBydx_W, dBydz_W, MINUS, PLUS, parameters);
-   c_x = wavespeeds.minVelocity(parameters);
-   c_y = c_x;
-   ax_neg = max(ax_neg, -Vx0 + c_x);
-   ax_pos = max(ax_pos, +Vx0 + c_x);
-   ay_neg = max(ay_neg, -Vy0 + c_y);
-   ay_pos = max(ay_pos, +Vy0 + c_y);
-   maxV = max(maxV, wavespeeds.cflSpeed(Vx0, Vy0));
-
-   // Ez and characteristic speeds on NE cell:
-   Vx0 = ne.moments[fsgrids::moments::VX];
-   Vy0 = ne.moments[fsgrids::moments::VY];
-
-   // 1st order terms:
-   Real Ez_NE = Bx_N * Vy0 - By_E * Vx0;
-
-#ifndef FS_1ST_ORDER_SPACE
-   // 2nd order terms:
-   Ez_NE += +HALF * ((Bx_N + HALF * dBxdy_N) * (+ne.dmoments[fsgrids::dmoments::dVydx] + ne.dmoments[fsgrids::dmoments::dVydy]) + dBxdy_N * Vy0 + SIXTH * dBxdz_N * ne.dmoments[fsgrids::dmoments::dVydz]);
-   Ez_NE += -HALF * ((By_E + HALF * dBydx_E) * (+ne.dmoments[fsgrids::dmoments::dVxdx] + ne.dmoments[fsgrids::dmoments::dVxdy]) + dBydx_E * Vx0 + SIXTH * dBydz_E * ne.dmoments[fsgrids::dmoments::dVxdz]);
-#endif
-
-   self = stencil.mmo();
-   nbr = stencil.mmp();
-   wavespeeds = calculateWaveSpeedXYDevice(perb, moments, dperb, dmoments, bgb, gridSpacing, rhomLimits, self, nbr, Bx_N,
-                                     By_E, dBxdy_N, dBxdz_N, dBydx_E, dBydz_E, PLUS, PLUS, parameters);
-   c_x = wavespeeds.minVelocity(parameters);
-   c_y = c_x;
-   ax_neg = max(ax_neg, -Vx0 + c_x);
-   ax_pos = max(ax_pos, +Vx0 + c_x);
-   ay_neg = max(ay_neg, -Vy0 + c_y);
-   ay_pos = max(ay_pos, +Vy0 + c_y);
-   maxV = max(maxV, wavespeeds.cflSpeed(Vx0, Vy0));
-
-   // Resistive terms
-   if (parameters.resistivity > 0) {
-      const std::array indices = {static_cast<size_t>(fsgrids::dperb::dPERBydx),
-                                  static_cast<size_t>(fsgrids::dperb::dPERBxdy)};
-      const std::array spacing = {gridSpacing[0], gridSpacing[1]};
-
-      Ez_SW += resistiveTermDevice(sw.bgb, sw.perb, sw.dperb, sw.moments[fsgrids::moments::RHOQ], indices, spacing, parameters);
-      Ez_SE += resistiveTermDevice(se.bgb, se.perb, se.dperb, se.moments[fsgrids::moments::RHOQ], indices, spacing, parameters);
-      Ez_NW += resistiveTermDevice(nw.bgb, nw.perb, nw.dperb, nw.moments[fsgrids::moments::RHOQ], indices, spacing, parameters);
-      Ez_NE += resistiveTermDevice(ne.bgb, ne.perb, ne.dperb, ne.moments[fsgrids::moments::RHOQ], indices, spacing, parameters);
-   }
-
-   // Hall terms
-   if (parameters.ohmHallTerm > 0) {
-      Ez_SW += ehall[ci.sw][fsgrids::ehall::EZHALL_000_001];
-      Ez_SE += ehall[ci.se][fsgrids::ehall::EZHALL_100_101];
-      Ez_NW += ehall[ci.nw][fsgrids::ehall::EZHALL_010_011];
-      Ez_NE += ehall[ci.ne][fsgrids::ehall::EZHALL_110_111];
-   }
-
-   // Electron pressure gradient terms
-   if (parameters.ohmGradPeTerm > 0) {
-      Ez_SW += egradpe[ci.sw][fsgrids::egradpe::EZGRADPE];
-      Ez_SE += egradpe[ci.se][fsgrids::egradpe::EZGRADPE];
-      Ez_NW += egradpe[ci.nw][fsgrids::egradpe::EZGRADPE];
-      Ez_NE += egradpe[ci.ne][fsgrids::egradpe::EZGRADPE];
-   }
-
-   // Calculate properly upwinded edge-averaged Ez:
-   const UpwindFieldDevice f(Ez_NE, Ez_SE, Ez_NW, Ez_SW, ax_pos, ax_neg, ay_pos, ay_neg, perBx_S, perBx_N, perBy_W, perBy_E,
-                       dperBxdy_S, dperBxdy_N, dperBydx_W, dperBydx_E, parameters);
-   e[ci.sw][fsgrids::efield::EZ] = f();
-
-   if ((RKCase == RK_ORDER1) || (RKCase == RK_ORDER2_STEP2)) {
-      // compute maximum timestep for fieldsolver in this cell (CFL=1)
-      Real min_dx = std::numeric_limits<Real>::max();
-      min_dx = min(min_dx, gridSpacing[0]);
-      min_dx = min(min_dx, gridSpacing[1]);
-      // update max allowed timestep for field propagation in this cell, which is the minimum of CFL=1 timesteps
-      if (maxV != ZERO) {
-         auto& maxFsDt = technical[stencil.ooo()].maxFsDt;
-         maxFsDt = min(maxFsDt, min_dx / maxV);
-      }
-   }
-}
-
-/*! \brief Electric field propagation function.
- *
- * Calls the general or the system boundary electric field propagation functions.
- *
- * \param perb fsGrid holding the perturbed B quantities
- * \param dperb fsGrid holding the derivatives of perturbed B
- * \param e fsGrid holding the electric field
- * \param ehall fsGrid holding the Hall contributions to the electric field
- * \param egradpe fsGrid holding the electron pressure gradient E field
- * \param moments fsGrid holding the moment quantities
- * \param dmoments fsGrid holding the derviatives of moments
- * \param bgb fsGrid holding the background B quantities
- * \param technical fsGrid holding technical information (such as boundary types)
- * \param stencil current cell's fsgrid stencil
- * \param gridSpacing fsgrid cell size in x,y,z
- * \param sysBoundaries System boundary conditions existing
- * \param RKCase Element in the enum defining the Runge-Kutta method steps
- *
- * \sa calculateUpwindedElectricFieldSimple calculateEdgeElectricFieldX calculateEdgeElectricFieldY calculateEdgeElectricFieldZ
- *
- */
-void calculateElectricField(fsgrids::perbspan perb,
-                            fsgrids::constdperbspan dperb,
-                            fsgrids::efieldspan e,
-                            fsgrids::constehallspan ehall,
-                            fsgrids::constegradpespan egradpe,
-                            fsgrids::constmomentsspan moments,
-                            fsgrids::constdmomentsspan dmoments,
-                            fsgrids::constbgbspan bgb,
-                            fsgrids::technicalspan technical, const fsgrid::FsStencil& stencil,
-                            const std::array<Real, 3>& gridSpacing, SysBoundary& sysBoundaries, int32_t RKCase) {
-   cuint cellSysBoundaryFlag = technical[stencil.ooo()].sysBoundaryFlag;
-   cuint bitfield = technical[stencil.ooo()].SOLVE;
-
-   if (cellSysBoundaryFlag == sysboundarytype::DO_NOT_COMPUTE ||
-       cellSysBoundaryFlag == sysboundarytype::OUTER_BOUNDARY_PADDING) {
-      return;
-   }
-
-   if ((bitfield & compute::EX) == compute::EX) {
-      calculateEdgeElectricFieldX(perb, dperb, e, ehall, egradpe, moments, dmoments, bgb, technical, stencil, RKCase,
-                                  gridSpacing);
-   } else {
-      sysBoundaries.getSysBoundary(cellSysBoundaryFlag)->fieldSolverBoundaryCondElectricField(e, stencil, 0);
-   }
-
-   if ((bitfield & compute::EY) == compute::EY) {
-      calculateEdgeElectricFieldY(perb, dperb, e, ehall, egradpe, moments, dmoments, bgb, technical, stencil, RKCase,
-                                  gridSpacing);
-   } else {
-      sysBoundaries.getSysBoundary(cellSysBoundaryFlag)->fieldSolverBoundaryCondElectricField(e, stencil, 1);
-   }
-
-   if ((bitfield & compute::EZ) == compute::EZ) {
-      calculateEdgeElectricFieldZ(perb, dperb, e, ehall, egradpe, moments, dmoments, bgb, technical, stencil, RKCase,
-                                  gridSpacing);
-   } else {
-      sysBoundaries.getSysBoundary(cellSysBoundaryFlag)->fieldSolverBoundaryCondElectricField(e, stencil, 2);
    }
 }
 
@@ -2229,7 +1420,8 @@ __device__ inline void fieldSolverBoundaryCondElectricFieldDevice(cuint cellSysB
  * \sa calculateUpwindedElectricFieldSimple calculateEdgeElectricFieldX calculateEdgeElectricFieldY calculateEdgeElectricFieldZ
  *
  */
-__device__ void calculateElectricFieldDevice(fsgrids::perbspan perb,
+#ifdef USE_GPU
+__device__ void calculateElectricField(fsgrids::perbspan perb,
                             fsgrids::constdperbspan dperb,
                             fsgrids::efieldspan e,
                             fsgrids::constehallspan ehall,
@@ -2238,7 +1430,20 @@ __device__ void calculateElectricFieldDevice(fsgrids::perbspan perb,
                             fsgrids::constdmomentsspan dmoments,
                             fsgrids::constbgbspan bgb,
                             fsgrids::technicalspan technical, const fsgrid::FsStencil& stencil,
-                            const std::array<Real, 3>& gridSpacing, SysBoundaryDevice *sysBoundaries, int32_t RKCase, const DeviceParameters& parameters) {
+                            const std::array<Real, 3>& gridSpacing, SysBoundaryDevice *sysBoundaries, int32_t RKCase, const DeviceParameters& parameters)
+#else
+void calculateElectricField(fsgrids::perbspan perb,
+                            fsgrids::constdperbspan dperb,
+                            fsgrids::efieldspan e,
+                            fsgrids::constehallspan ehall,
+                            fsgrids::constegradpespan egradpe,
+                            fsgrids::constmomentsspan moments,
+                            fsgrids::constdmomentsspan dmoments,
+                            fsgrids::constbgbspan bgb,
+                            fsgrids::technicalspan technical, const fsgrid::FsStencil& stencil,
+                            const std::array<Real, 3>& gridSpacing, SysBoundaryDevice *sysBoundaries, int32_t RKCase)
+#endif
+{
    cuint cellSysBoundaryFlag = technical[stencil.ooo()].sysBoundaryFlag;
    cuint bitfield = technical[stencil.ooo()].SOLVE;
 
@@ -2248,24 +1453,51 @@ __device__ void calculateElectricFieldDevice(fsgrids::perbspan perb,
    }
 
    if ((bitfield & compute::EX) == compute::EX) {
-      calculateEdgeElectricFieldXDevice(perb, dperb, e, ehall, egradpe, moments, dmoments, bgb, technical, stencil, RKCase,
+      #ifdef USE_GPU
+      calculateEdgeElectricFieldX(perb, dperb, e, ehall, egradpe, moments, dmoments, bgb, technical, stencil, RKCase,
                                   gridSpacing, parameters);
+      #else
+      calculateEdgeElectricFieldX(perb, dperb, e, ehall, egradpe, moments, dmoments, bgb, technical, stencil, RKCase,
+                                  gridSpacing);
+      #endif
    } else {
+      #ifdef USE_GPU
       fieldSolverBoundaryCondElectricFieldDevice(cellSysBoundaryFlag, sysBoundaries, e, stencil, 0);
+      #else
+      sysBoundaries.getSysBoundary(cellSysBoundaryFlag)->fieldSolverBoundaryCondElectricField(e, stencil, 0);
+      #endif
    }
 
    if ((bitfield & compute::EY) == compute::EY) {
-      calculateEdgeElectricFieldYDevice(perb, dperb, e, ehall, egradpe, moments, dmoments, bgb, technical, stencil, RKCase,
+      #ifdef USE_GPU
+      calculateEdgeElectricFieldY(perb, dperb, e, ehall, egradpe, moments, dmoments, bgb, technical, stencil, RKCase,
                                   gridSpacing, parameters);
+      #else
+      calculateEdgeElectricFieldY(perb, dperb, e, ehall, egradpe, moments, dmoments, bgb, technical, stencil, RKCase,
+                                  gridSpacing);
+      #endif
    } else {
+      #ifdef USE_GPU
       fieldSolverBoundaryCondElectricFieldDevice(cellSysBoundaryFlag, sysBoundaries, e, stencil, 1);
+      #else
+      sysBoundaries.getSysBoundary(cellSysBoundaryFlag)->fieldSolverBoundaryCondElectricField(e, stencil, 1);
+      #endif
    }
 
    if ((bitfield & compute::EZ) == compute::EZ) {
-      calculateEdgeElectricFieldZDevice(perb, dperb, e, ehall, egradpe, moments, dmoments, bgb, technical, stencil, RKCase,
+      #ifdef USE_GPU
+      calculateEdgeElectricFieldZ(perb, dperb, e, ehall, egradpe, moments, dmoments, bgb, technical, stencil, RKCase,
                                   gridSpacing, parameters);
+      #else
+      calculateEdgeElectricFieldZ(perb, dperb, e, ehall, egradpe, moments, dmoments, bgb, technical, stencil, RKCase,
+                                  gridSpacing);
+      #endif
    } else {
+      #ifdef USE_GPU
       fieldSolverBoundaryCondElectricFieldDevice(cellSysBoundaryFlag, sysBoundaries, e, stencil, 2);
+      #else
+      sysBoundaries.getSysBoundary(cellSysBoundaryFlag)->fieldSolverBoundaryCondElectricField(e, stencil, 2);
+      #endif
    }
 }
 
@@ -2294,96 +1526,8 @@ __device__ void calculateElectricFieldDevice(fsgrids::perbspan perb,
  *
  * \sa calculateElectricField calculateEdgeElectricFieldX calculateEdgeElectricFieldY calculateEdgeElectricFieldZ
  */
+#ifdef USE_GPU
 void calculateUpwindedElectricFieldSimple(fsgrids::perbspan perb,
-                                          fsgrids::perbspan perbdt2,
-                                          fsgrids::efieldspan e,
-                                          fsgrids::efieldspan edt2,
-                                          fsgrids::ehallspan ehall,
-                                          fsgrids::egradpespan egradpe,
-                                          fsgrids::egradpespan egradpedt2,
-                                          fsgrids::momentsspan moments,
-                                          fsgrids::momentsspan momentsdt2,
-                                          fsgrids::dperbspan dperb,
-                                          fsgrids::dmomentsspan dmoments,
-                                          fsgrids::dmomentsspan dmomentsdt2,
-                                          fsgrids::bgbspan bgb,
-                                          fsgrids::technicalspan technical, FieldSolverGrid &fsgrid,
-                                          SysBoundary& sysBoundaries, int32_t RKCase,
-                                          const bool communicateEGradPeOrMomentsDerivatives) {
-   const size_t numCells = fsgrid.getNumCells();
-
-   if (not(RKCase == RK_ORDER1 || RKCase == RK_ORDER2_STEP2)) {
-      perb = perbdt2;
-      e = edt2;
-      egradpe = egradpedt2;
-      moments = momentsdt2;
-      dmoments = dmomentsdt2;
-   }
-
-   phiprof::Timer upwindedETimer{"Calculate upwinded electric field"};
-
-   phiprof::Timer mpiTimer{"Electric field ghost updates MPI", {"MPI"}};
-
-   // Update ghosts if necessary, unless previous terms have already updated them
-   if (P::ohmHallTerm > 0) {
-      fsgrid.updateGhostCells(ehall);
-   }
-
-   if (P::ohmGradPeTerm > 0 && communicateEGradPeOrMomentsDerivatives) {
-      fsgrid.updateGhostCells(egradpe);
-   }
-
-   if (P::ohmHallTerm == 0) {
-      fsgrid.updateGhostCells(dperb);
-   }
-
-   if (P::ohmHallTerm == 0 && P::ohmGradPeTerm == 0 && communicateEGradPeOrMomentsDerivatives) {
-      fsgrid.updateGhostCells(dmoments);
-   }
-
-   mpiTimer.stop();
-   // Calculate upwinded electric field
-   fsgrid.parallel_for([](int timerId) -> phiprof::Timer { return phiprof::Timer{timerId}; },
-                       phiprof::initializeTimer("Electric field compute cells"), technical,
-                       [=, &sysBoundaries](const fsgrid::Coordinates &coordinates, const fsgrid::FsStencil& stencil, cuint sysBoundaryFlag, cuint sysBoundaryLayer) {
-                          calculateElectricField(perb, dperb, e, ehall, egradpe, moments, dmoments, bgb, technical, stencil,
-                                                 coordinates.physicalGridSpacing, sysBoundaries, RKCase);
-                       });
-
-   mpiTimer.start();
-   // Exchange electric field with neighbouring processes
-   fsgrid.updateGhostCells(e);
-   mpiTimer.stop();
-
-   upwindedETimer.stop(numCells, "Spatial Cells");
-}
-
-/*! \brief High-level electric field computation function.
- *
- * Transfers the derivatives, calculates the edge electric fields and transfers the new electric fields.
- *
- * \param perb fsGrid holding the perturbed B quantities at runge-kutta t=0
- * \param perbdt2 fsGrid holding the perturbed B quantities at runge-kutta t=0.5
- * \param e fsGrid holding the Electric field quantities at runge-kutta t=0
- * \param edt2 fsGrid holding the Electric field quantities at runge-kutta t=0.5
- * \param ehall fsGrid holding the Hall contributions to the electric field
- * \param egradpe fsGrid holding the electron pressure gradient E field
- * \param egradpedt2 fsGrid holding the electron pressure gradient E field
- * \param moments fsGrid holding the moment quantities at runge-kutta t=0
- * \param momentsdt2 fsGrid holding the moment quantities at runge-kutta t=0.5
- * \param dperb fsGrid holding the derivatives of perturbed B
- * \param dmoments fsGrid holding the derivatives of moments
- * \param dmomentsdt2 fsGrid holding the derivatives of moments at runge-kutta t=0.5
- * \param bgb fsGrid holding the background B quantities
- * \param technical fsGrid holding technical information (such as boundary types)
- * \param fsgrid fsgrids container
- * \param sysBoundaries System boundary conditions existing
- * \param RKCase Element in the enum defining the Runge-Kutta method steps
- * \param communicateEGradPeOrMomentsDerivatives Boolean flag whether grad(Pe) electric field or moments need a ghost update
- *
- * \sa calculateElectricField calculateEdgeElectricFieldX calculateEdgeElectricFieldY calculateEdgeElectricFieldZ
- */
-void calculateUpwindedElectricFieldSimpleDevice(fsgrids::perbspan perb,
                                           fsgrids::perbspan perbdt2,
                                           fsgrids::efieldspan e,
                                           fsgrids::efieldspan edt2,
@@ -2399,7 +1543,26 @@ void calculateUpwindedElectricFieldSimpleDevice(fsgrids::perbspan perb,
                                           fsgrids::technicalspan technical, FieldSolverGrid &fsgrid,
                                           SysBoundaryDevice *sysBoundaries, int32_t RKCase,
                                           const bool communicateEGradPeOrMomentsDerivatives,
-                                          const DeviceParameters& parameters) {
+                                          const DeviceParameters& parameters)
+#else
+void calculateUpwindedElectricFieldSimple(fsgrids::perbspan perb,
+                                          fsgrids::perbspan perbdt2,
+                                          fsgrids::efieldspan e,
+                                          fsgrids::efieldspan edt2,
+                                          fsgrids::ehallspan ehall,
+                                          fsgrids::egradpespan egradpe,
+                                          fsgrids::egradpespan egradpedt2,
+                                          fsgrids::momentsspan moments,
+                                          fsgrids::momentsspan momentsdt2,
+                                          fsgrids::dperbspan dperb,
+                                          fsgrids::dmomentsspan dmoments,
+                                          fsgrids::dmomentsspan dmomentsdt2,
+                                          fsgrids::bgbspan bgb,
+                                          fsgrids::technicalspan technical, FieldSolverGrid &fsgrid,
+                                          SysBoundary& sysBoundaries, int32_t RKCase,
+                                          const bool communicateEGradPeOrMomentsDerivatives)
+#endif
+{
    const size_t numCells = fsgrid.getNumCells();
 
    if (not(RKCase == RK_ORDER1 || RKCase == RK_ORDER2_STEP2)) {
@@ -2416,44 +1579,72 @@ void calculateUpwindedElectricFieldSimpleDevice(fsgrids::perbspan perb,
 
    // Update ghosts if necessary, unless previous terms have already updated them
    if (P::ohmHallTerm > 0) {
+      #ifdef USE_GPU
       fsgrid.updateGhostCellsDevice(ehall);
+      #else
+      fsgrid.updateGhostCells(ehall);
+      #endif
    }
 
    if (P::ohmGradPeTerm > 0 && communicateEGradPeOrMomentsDerivatives) {
+      #ifdef USE_GPU
       fsgrid.updateGhostCellsDevice(egradpe);
+      #else
+      fsgrid.updateGhostCells(egradpe);
+      #endif
    }
 
    if (P::ohmHallTerm == 0) {
+      #ifdef USE_GPU
       fsgrid.updateGhostCellsDevice(dperb);
+      #else
+      fsgrid.updateGhostCells(dperb);
+      #endif
    }
 
    if (P::ohmHallTerm == 0 && P::ohmGradPeTerm == 0 && communicateEGradPeOrMomentsDerivatives) {
+      #ifdef USE_GPU
       fsgrid.updateGhostCellsDevice(dmoments);
+      #else
+      fsgrid.updateGhostCells(dmoments);
+      #endif
    }
 
+   #ifdef USE_GPU
    cudaDeviceSynchronize();
+   #endif
 
    mpiTimer.stop();
    // Calculate upwinded electric field
+   #ifdef USE_GPU
    fsgrid.parallel_for_GPU([](int timerId) -> phiprof::Timer { return phiprof::Timer{timerId}; },
                        phiprof::initializeTimer("Electric field compute cells"), technical,
                        [=] __device__(const fsgrid::Coordinates &coordinates, const fsgrid::FsStencil& stencil, cuint sysBoundaryFlag, cuint sysBoundaryLayer) {
-                          calculateElectricFieldDevice(perb, dperb, e, ehall, egradpe, moments, dmoments, bgb, technical, stencil,
+                          calculateElectricField(perb, dperb, e, ehall, egradpe, moments, dmoments, bgb, technical, stencil,
                                                  coordinates.physicalGridSpacing, sysBoundaries, RKCase, parameters);
                        });
 
    CHK_ERR(cudaGetLastError());
    cudaDeviceSynchronize();
+   #else
+   fsgrid.parallel_for([](int timerId) -> phiprof::Timer { return phiprof::Timer{timerId}; },
+                       phiprof::initializeTimer("Electric field compute cells"), technical,
+                       [=, &sysBoundaries](const fsgrid::Coordinates &coordinates, const fsgrid::FsStencil& stencil, cuint sysBoundaryFlag, cuint sysBoundaryLayer) {
+                          calculateElectricField(perb, dperb, e, ehall, egradpe, moments, dmoments, bgb, technical, stencil,
+                                                 coordinates.physicalGridSpacing, sysBoundaries, RKCase);
+                       });
+   #endif
 
    mpiTimer.start();
    // Exchange electric field with neighbouring processes
-   {
-      fsgrid.updateGhostCellsDevice(e);
-   }
+   #ifdef USE_GPU
+   fsgrid.updateGhostCellsDevice(e);
+   cudaDeviceSynchronize();
+   #else
+   fsgrid.updateGhostCells(e);
+   #endif
 
    mpiTimer.stop();
-
-   cudaDeviceSynchronize();
 
    upwindedETimer.stop(numCells, "Spatial Cells");
 }

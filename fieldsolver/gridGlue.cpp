@@ -252,6 +252,7 @@ void filterMomentsDevice(std::span<fsgrids::momentsElement>& moments,
 
    // Update momentsGrid Ghost Cells
    fsgrid.updateGhostCellsDevice(moments);
+   cudaDeviceSynchronize();
 
    CREATE_UNIQUE_POINTER(gpuMemoryManager, dev_blurred); // Create a copy of moments data for filtering
    ALLOCATE_GPU(gpuMemoryManager, dev_blurred, moments.size() * sizeof(fsgrids::momentsElement));
@@ -295,10 +296,12 @@ void filterMomentsDevice(std::span<fsgrids::momentsElement>& moments,
       using std::swap;
       swap(moments, blurred);
       fsgrid.updateGhostCellsDevice(moments);
+      cudaDeviceSynchronize();
 
       // If outflow boundaries exist, filtered moments must be recopied there
       copyMomentsToOutflowDevice(moments, technical, fsgrid);
       fsgrid.updateGhostCellsDevice(moments);
+      cudaDeviceSynchronize();
    }
 }
 
