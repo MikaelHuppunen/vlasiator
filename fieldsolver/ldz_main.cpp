@@ -156,7 +156,7 @@ bool propagateFields(fsgrids::perbspan perb,
       propagateMagneticFieldSimple(perb, perbdt2, bgb, e, edt2, technical, fsgrid, sysBoundaries, dt, RK_ORDER1, parameters);
       calculateDerivativesSimple(perb, moments, dperb, dmoments, technical, fsgrid, true /*doMoments*/, parameters);
       if (P::ohmGradPeTerm > 0) {
-         calculateGradPeTermSimpleDevice(egradpe, egradpedt2, moments, momentsdt2, dmoments, dmomentsdt2, technical, fsgrid, sysBoundaries, RK_ORDER1, parameters);
+         calculateGradPeTermSimple(egradpe, egradpedt2, moments, momentsdt2, dmoments, dmomentsdt2, technical, fsgrid, sysBoundaries, RK_ORDER1, parameters);
       }
       if (P::ohmHallTerm > 0) {
          calculateHallTermSimpleDevice(
@@ -202,7 +202,7 @@ bool propagateFields(fsgrids::perbspan perb,
       propagateMagneticFieldSimple(perb, perbdt2, bgb, e, edt2, technical, fsgrid, sysBoundaries, dt, RK_ORDER2_STEP1, parameters);
       calculateDerivativesSimple(perbdt2, momentsdt2, dperb, dmomentsdt2, technical, fsgrid, true /*doMoments*/, parameters);
       if (P::ohmGradPeTerm > 0) {
-         calculateGradPeTermSimpleDevice(egradpe, egradpedt2, moments, momentsdt2, dmoments, dmomentsdt2, technical, fsgrid, sysBoundaries, RK_ORDER2_STEP1, parameters);
+         calculateGradPeTermSimple(egradpe, egradpedt2, moments, momentsdt2, dmoments, dmomentsdt2, technical, fsgrid, sysBoundaries, RK_ORDER2_STEP1, parameters);
       }
       if (P::ohmHallTerm > 0) {
          calculateHallTermSimpleDevice(
@@ -247,7 +247,7 @@ bool propagateFields(fsgrids::perbspan perb,
       propagateMagneticFieldSimple(perb, perbdt2, bgb, e, edt2, technical, fsgrid, sysBoundaries, dt, RK_ORDER2_STEP2, parameters);
       calculateDerivativesSimple(perb, moments, dperb, dmoments, technical, fsgrid, true /*doMoments*/, parameters);
       if (P::ohmGradPeTerm > 0) {
-         calculateGradPeTermSimpleDevice(egradpe, egradpedt2, moments, momentsdt2, dmoments, dmomentsdt2, technical, fsgrid, sysBoundaries, RK_ORDER2_STEP2, parameters);
+         calculateGradPeTermSimple(egradpe, egradpedt2, moments, momentsdt2, dmoments, dmomentsdt2, technical, fsgrid, sysBoundaries, RK_ORDER2_STEP2, parameters);
       }
       if (P::ohmHallTerm > 0) {
          calculateHallTermSimpleDevice(
@@ -309,7 +309,7 @@ bool propagateFields(fsgrids::perbspan perb,
          calculateDerivativesSimple(perbdt2, momentsdt2, dperb, dmomentsdt2, technical, fsgrid, (subcycleCount == 0) /*doMoments*/, parameters);
 
          if (P::ohmGradPeTerm > 0 && subcycleCount == 0) {
-            calculateGradPeTermSimpleDevice(egradpe, egradpedt2, moments, momentsdt2, dmoments, dmomentsdt2, technical, fsgrid, sysBoundaries, RK_ORDER2_STEP1, parameters);
+            calculateGradPeTermSimple(egradpe, egradpedt2, moments, momentsdt2, dmoments, dmomentsdt2, technical, fsgrid, sysBoundaries, RK_ORDER2_STEP1, parameters);
          }
          if (P::ohmHallTerm > 0) {
             calculateHallTermSimpleDevice(
@@ -358,7 +358,7 @@ bool propagateFields(fsgrids::perbspan perb,
          calculateDerivativesSimple(perb, moments, dperb, dmoments, technical, fsgrid, (subcycleCount == 0) /*doMoments*/, parameters);
 
          if (P::ohmGradPeTerm > 0 && subcycleCount == 0) {
-            calculateGradPeTermSimpleDevice(egradpe, egradpedt2, moments, momentsdt2, dmoments, dmomentsdt2, technical, fsgrid, sysBoundaries, RK_ORDER2_STEP2, parameters);
+            calculateGradPeTermSimple(egradpe, egradpedt2, moments, momentsdt2, dmoments, dmomentsdt2, technical, fsgrid, sysBoundaries, RK_ORDER2_STEP2, parameters);
          }
          if (P::ohmHallTerm > 0) {
             calculateHallTermSimpleDevice(

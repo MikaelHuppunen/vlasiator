@@ -27,6 +27,18 @@
 #include "../sysboundary/copysphere.h"
 #include "../sysboundary/ionosphere.h"
 
+#ifdef USE_GPU
+void calculateGradPeTermSimple(fsgrids::egradpespan egradpe,
+                               fsgrids::egradpespan egradpedt2,
+                               fsgrids::momentsspan moments,
+                               fsgrids::momentsspan momentsdt2,
+                               fsgrids::dmomentsspan dmoments,
+                               fsgrids::dmomentsspan dmomentsdt2,
+                               fsgrids::technicalspan technical,
+                               FieldSolverGrid &fsgrid,
+                               SysBoundaryDevice *sysBoundaries,
+                               cint& RKCase, const DeviceParameters& parameters);
+#else
 void calculateGradPeTermSimple(fsgrids::egradpespan egradpe,
                                fsgrids::egradpespan egradpedt2,
                                fsgrids::momentsspan moments,
@@ -37,16 +49,7 @@ void calculateGradPeTermSimple(fsgrids::egradpespan egradpe,
                                FieldSolverGrid &fsgrid,
                                SysBoundary& sysBoundaries,
                                cint& RKCase);
+#endif
 
-void calculateGradPeTermSimpleDevice(fsgrids::egradpespan egradpe,
-                               fsgrids::egradpespan egradpedt2,
-                               fsgrids::momentsspan moments,
-                               fsgrids::momentsspan momentsdt2,
-                               fsgrids::dmomentsspan dmoments,
-                               fsgrids::dmomentsspan dmomentsdt2,
-                               fsgrids::technicalspan technical,
-                               FieldSolverGrid &fsgrid,
-                               SysBoundaryDevice *sysBoundaries,
-                               cint& RKCase, const DeviceParameters& parameters);
 
 #endif

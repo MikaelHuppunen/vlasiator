@@ -94,66 +94,6 @@ using namespace std;
 
  */
 
-
-/** Calculate the electron pressure gradient term on all given cells.
- * @param egradpes fsgrid of Hall term electric fields
- * @param moments fsgrid of moments
- * @param dmoments fsgrid of moments derivatives
- * @param technical fsgrid with technical parameters
- * @param stencil fsgrid stencil of current cell
- * @param gridSpacing fsgrid cell size in x,y,z
- * @param sysBoundaries System boundary condition functions.
- */
-void calculateGradPeTerm(fsgrids::egradpespan egradpes,
-                         fsgrids::constmomentsspan moments,
-                         fsgrids::constdmomentsspan dmoments,
-                         fsgrids::consttechnicalspan technical, const fsgrid::FsStencil& stencil,
-                         const auto& gridSpacing, SysBoundary& sysBoundaries) {
-#ifdef DEBUG_FSOLVER
-   if (stencil.ooo() >= moments.size()) {
-      cerr << "Out-of-bounds access in " << __FILE__ << ":" << __LINE__ << endl;
-      exit(1);
-   }
-#endif
-   auto& egradpe = egradpes[stencil.ooo()];
-   const auto& moment = moments[stencil.ooo()];
-   const auto& dmoment = dmoments[stencil.ooo()];
-   const auto& tech = technical[stencil.ooo()];
-
-   cuint cellSysBoundaryFlag = tech.sysBoundaryFlag;
-   cuint cellSysBoundaryLayer = tech.sysBoundaryLayer;
-
-   if (cellSysBoundaryFlag == sysboundarytype::DO_NOT_COMPUTE ||
-       cellSysBoundaryFlag == sysboundarytype::OUTER_BOUNDARY_PADDING) {
-      return;
-   }
-
-   if ((cellSysBoundaryFlag != sysboundarytype::NOT_SYSBOUNDARY) && (cellSysBoundaryLayer != 1)) {
-      sysBoundaries.getSysBoundary(cellSysBoundaryFlag)->fieldSolverBoundaryCondGradPeElectricField(egradpes, stencil, 0);
-      sysBoundaries.getSysBoundary(cellSysBoundaryFlag)->fieldSolverBoundaryCondGradPeElectricField(egradpes, stencil, 1);
-      sysBoundaries.getSysBoundary(cellSysBoundaryFlag)->fieldSolverBoundaryCondGradPeElectricField(egradpes, stencil, 2);
-   } else {
-      if (Parameters::ohmGradPeTerm == 0) {
-         cerr << __FILE__ << __LINE__
-              << "You shouldn't be in a electron pressure gradient term function if Parameters::ohmGradPeTerm == 0."
-              << endl;
-      } else if (Parameters::ohmGradPeTerm == 1) {
-         auto calculateEdgeGradPeTermComponent = [&egradpe, &moment, &dmoment](size_t i, size_t j, Real spacing) {
-            const Real rhoq = moment[fsgrids::moments::RHOQ];
-            const Real min = Parameters::hallMinimumRhoq;
-            const Real max = std::numeric_limits<Real>::max();
-            const Real hallRhoq = std::clamp(rhoq, min, max);
-            egradpe[i] = -dmoment[j] / (hallRhoq * spacing);
-         };
-         calculateEdgeGradPeTermComponent(fsgrids::egradpe::EXGRADPE, fsgrids::dmoments::dPedx, gridSpacing[0]);
-         calculateEdgeGradPeTermComponent(fsgrids::egradpe::EYGRADPE, fsgrids::dmoments::dPedy, gridSpacing[1]);
-         calculateEdgeGradPeTermComponent(fsgrids::egradpe::EZGRADPE, fsgrids::dmoments::dPedz, gridSpacing[2]);
-      } else {
-         cerr << __FILE__ << ":" << __LINE__ << "You are welcome to code higher-order Hall term correction terms." << endl;
-      }
-   }
-}
-
 __device__ inline void fieldSolverBoundaryCondGradPeElectricFieldDevice(cuint cellSysBoundaryFlag, SysBoundaryDevice *sysBoundaries, fsgrids::egradpespan egradpe, const fsgrid::FsStencil& stencil, cuint component) {
    switch (cellSysBoundaryFlag) {
       case sysboundarytype::OUTFLOW: {
@@ -188,11 +128,20 @@ __device__ inline void fieldSolverBoundaryCondGradPeElectricFieldDevice(cuint ce
  * @param gridSpacing fsgrid cell size in x,y,z
  * @param sysBoundaries System boundary condition functions.
  */
-__device__ void calculateGradPeTermDevice(fsgrids::egradpespan egradpes,
+#ifdef USE_GPU
+__device__ void calculateGradPeTerm(fsgrids::egradpespan egradpes,
                          fsgrids::constmomentsspan moments,
                          fsgrids::constdmomentsspan dmoments,
                          fsgrids::consttechnicalspan technical, const fsgrid::FsStencil& stencil,
-                         const auto& gridSpacing, SysBoundaryDevice *sysBoundaries, const DeviceParameters& parameters) {
+                         const auto& gridSpacing, SysBoundaryDevice *sysBoundaries, const DeviceParameters& parameters)
+#else
+void calculateGradPeTerm(fsgrids::egradpespan egradpes,
+                         fsgrids::constmomentsspan moments,
+                         fsgrids::constdmomentsspan dmoments,
+                         fsgrids::consttechnicalspan technical, const fsgrid::FsStencil& stencil,
+                         const auto& gridSpacing, SysBoundary& sysBoundaries)
+#endif
+{
 #ifdef DEBUG_FSOLVER
    if (stencil.ooo() >= moments.size()) {
       cerr << "Out-of-bounds access in " << __FILE__ << ":" << __LINE__ << endl;
@@ -213,16 +162,40 @@ __device__ void calculateGradPeTermDevice(fsgrids::egradpespan egradpes,
    }
 
    if ((cellSysBoundaryFlag != sysboundarytype::NOT_SYSBOUNDARY) && (cellSysBoundaryLayer != 1)) {
+      #ifdef USE_GPU
       fieldSolverBoundaryCondGradPeElectricFieldDevice(cellSysBoundaryFlag, sysBoundaries, egradpes, stencil, 0);
       fieldSolverBoundaryCondGradPeElectricFieldDevice(cellSysBoundaryFlag, sysBoundaries, egradpes, stencil, 1);
       fieldSolverBoundaryCondGradPeElectricFieldDevice(cellSysBoundaryFlag, sysBoundaries, egradpes, stencil, 2);
+      #else
+      sysBoundaries.getSysBoundary(cellSysBoundaryFlag)->fieldSolverBoundaryCondGradPeElectricField(egradpes, stencil, 0);
+      sysBoundaries.getSysBoundary(cellSysBoundaryFlag)->fieldSolverBoundaryCondGradPeElectricField(egradpes, stencil, 1);
+      sysBoundaries.getSysBoundary(cellSysBoundaryFlag)->fieldSolverBoundaryCondGradPeElectricField(egradpes, stencil, 2);
+      #endif
    } else {
+      #ifdef USE_GPU
       if (parameters.ohmGradPeTerm == 0) {
          printf("You shouldn't be in a electron pressure gradient term function if Parameters::ohmGradPeTerm == 0.\n"); 
-      } else if (parameters.ohmGradPeTerm == 1) {
-         auto calculateEdgeGradPeTermComponent = [&egradpe, &moment, &dmoment, &parameters](size_t i, size_t j, Real spacing) {
+      } else if (parameters.ohmGradPeTerm == 1)
+      #else
+      if (Parameters::ohmGradPeTerm == 0) {
+         cerr << __FILE__ << __LINE__
+              << "You shouldn't be in a electron pressure gradient term function if Parameters::ohmGradPeTerm == 0."
+              << endl;
+      } else if (Parameters::ohmGradPeTerm == 1)
+      #endif
+      {
+         #ifdef USE_GPU
+         auto calculateEdgeGradPeTermComponent = [&egradpe, &moment, &dmoment, &parameters](size_t i, size_t j, Real spacing)
+         #else
+         auto calculateEdgeGradPeTermComponent = [&egradpe, &moment, &dmoment](size_t i, size_t j, Real spacing)
+         #endif
+         {
             const Real rhoq = moment[fsgrids::moments::RHOQ];
+            #ifdef USE_GPU
             const Real min = parameters.hallMinimumRhoq;
+            #else
+            const Real min = Parameters::hallMinimumRhoq;
+            #endif
             const Real max = std::numeric_limits<Real>::max();
             const Real hallRhoq = std::clamp(rhoq, min, max);
             egradpe[i] = -dmoment[j] / (hallRhoq * spacing);
@@ -231,11 +204,16 @@ __device__ void calculateGradPeTermDevice(fsgrids::egradpespan egradpes,
          calculateEdgeGradPeTermComponent(fsgrids::egradpe::EYGRADPE, fsgrids::dmoments::dPedy, gridSpacing[1]);
          calculateEdgeGradPeTermComponent(fsgrids::egradpe::EZGRADPE, fsgrids::dmoments::dPedz, gridSpacing[2]);
       } else {
+         #ifdef USE_GPU
          printf("You are welcome to code higher-order Hall term correction terms.\n");
+         #else
+         cerr << __FILE__ << ":" << __LINE__ << "You are welcome to code higher-order Hall term correction terms." << endl;
+         #endif
       }
    }
 }
 
+#ifdef USE_GPU
 void calculateGradPeTermSimple(fsgrids::egradpespan egradpe,
                                fsgrids::egradpespan egradpedt2,
                                fsgrids::momentsspan moments,
@@ -243,39 +221,18 @@ void calculateGradPeTermSimple(fsgrids::egradpespan egradpe,
                                fsgrids::dmomentsspan dmoments,
                                fsgrids::dmomentsspan dmomentsdt2,
                                fsgrids::technicalspan technical, FieldSolverGrid &fsgrid,
-                               SysBoundary& sysBoundaries, cint& RKCase) {
-   phiprof::Timer gradPeTimer{"Calculate GradPe term"};
-
-   const size_t numCells = fsgrid.getNumCells();
-
-   if (not(RKCase == RK_ORDER1 || RKCase == RK_ORDER2_STEP2)) {
-      egradpe = egradpedt2;
-      moments = momentsdt2;
-      dmoments = dmomentsdt2;
-   }
-
-   phiprof::Timer mpiTimer{"EgradPe field update ghosts MPI", {"MPI"}};
-   fsgrid.updateGhostCells(dmoments);
-   mpiTimer.stop();
-
-   // Calculate GradPe term
-   fsgrid.parallel_for([](int timerId) -> phiprof::Timer { return phiprof::Timer{timerId}; },
-                       phiprof::initializeTimer("EgradPe compute cells"), technical,
-                       [=, &sysBoundaries](const fsgrid::Coordinates &coordinates, const fsgrid::FsStencil& stencil, cuint sysBoundaryFlag, cuint sysBoundaryLayer) {
-                          calculateGradPeTerm(egradpe, moments, dmoments, technical, stencil, coordinates.physicalGridSpacing, sysBoundaries);
-                       });
-
-   gradPeTimer.stop(numCells, "Spatial Cells");
-}
-
-void calculateGradPeTermSimpleDevice(fsgrids::egradpespan egradpe,
+                               SysBoundaryDevice *sysBoundaries, cint& RKCase, const DeviceParameters& parameters)
+#else
+void calculateGradPeTermSimple(fsgrids::egradpespan egradpe,
                                fsgrids::egradpespan egradpedt2,
                                fsgrids::momentsspan moments,
                                fsgrids::momentsspan momentsdt2,
                                fsgrids::dmomentsspan dmoments,
                                fsgrids::dmomentsspan dmomentsdt2,
                                fsgrids::technicalspan technical, FieldSolverGrid &fsgrid,
-                               SysBoundaryDevice *sysBoundaries, cint& RKCase, const DeviceParameters& parameters) {
+                               SysBoundary& sysBoundaries, cint& RKCase)
+#endif
+{
    phiprof::Timer gradPeTimer{"Calculate GradPe term"};
 
    const size_t numCells = fsgrid.getNumCells();
@@ -287,17 +244,30 @@ void calculateGradPeTermSimpleDevice(fsgrids::egradpespan egradpe,
    }
 
    phiprof::Timer mpiTimer{"EgradPe field update ghosts MPI", {"MPI"}};
+   #ifdef USE_GPU
    fsgrid.updateGhostCellsDevice(dmoments);
+   cudaDeviceSynchronize();
+   #else
+   fsgrid.updateGhostCells(dmoments);
+   #endif
    mpiTimer.stop();
 
    // Calculate GradPe term
+   #ifdef USE_GPU
    fsgrid.parallel_for_GPU([](int timerId) -> phiprof::Timer { return phiprof::Timer{timerId}; },
                        phiprof::initializeTimer("EgradPe compute cells"), technical,
                        [=] __device__(const fsgrid::Coordinates &coordinates, const fsgrid::FsStencil& stencil, cuint sysBoundaryFlag, cuint sysBoundaryLayer) {
-                          calculateGradPeTermDevice(egradpe, moments, dmoments, technical, stencil, coordinates.physicalGridSpacing, sysBoundaries, parameters);
+                          calculateGradPeTerm(egradpe, moments, dmoments, technical, stencil, coordinates.physicalGridSpacing, sysBoundaries, parameters);
                        });
    CHK_ERR(cudaGetLastError());
    cudaDeviceSynchronize();
+   #else
+   fsgrid.parallel_for([](int timerId) -> phiprof::Timer { return phiprof::Timer{timerId}; },
+                       phiprof::initializeTimer("EgradPe compute cells"), technical,
+                       [=, &sysBoundaries](const fsgrid::Coordinates &coordinates, const fsgrid::FsStencil& stencil, cuint sysBoundaryFlag, cuint sysBoundaryLayer) {
+                          calculateGradPeTerm(egradpe, moments, dmoments, technical, stencil, coordinates.physicalGridSpacing, sysBoundaries);
+                       });
+   #endif
 
    gradPeTimer.stop(numCells, "Spatial Cells");
 }
