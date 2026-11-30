@@ -56,11 +56,7 @@ void computeMomentsDerivatives(fsgrids::constmomentsspan moments,
    auto computeDiff = [](const auto& i, const auto& right, const auto& left) { return 0.5 * (right[i] - left[i]); };
 
    auto computeLimiter = [](const auto& i, const auto& right, const auto& left, const auto& center) {
-      #ifdef USE_GPU
-      return deviceLimiter(left[i], center[i], right[i]);
-      #else
       return limiter(left[i], center[i], right[i]);
-      #endif
    };
 
    // Constants for electron pressure derivatives, see also ldz_gradpe.cpp
@@ -75,15 +71,9 @@ void computeMomentsDerivatives(fsgrids::constmomentsspan moments,
    #endif
    auto computeGradPeLimiter = [=](const auto& right, const auto& left, const auto& center) {
       // pres_e = const * np.power(rho_e, index)
-      #ifdef USE_GPU
-      return Pe_const * deviceLimiter(pow(left[mom::RHOQ]   / physicalconstants::CHARGE, parameters.electronPTindex),
+      return Pe_const * limiter(pow(left[mom::RHOQ]   / physicalconstants::CHARGE, parameters.electronPTindex),
                                 pow(center[mom::RHOQ] / physicalconstants::CHARGE, parameters.electronPTindex),
                                 pow(right[mom::RHOQ]  / physicalconstants::CHARGE, parameters.electronPTindex));
-      #else
-      return Pe_const * limiter(pow(left[mom::RHOQ]   / physicalconstants::CHARGE, Parameters::electronPTindex),
-                                pow(center[mom::RHOQ] / physicalconstants::CHARGE, Parameters::electronPTindex),
-                                pow(right[mom::RHOQ]  / physicalconstants::CHARGE, Parameters::electronPTindex));
-      #endif
    };
 
    auto computeGradPeDiff = [=](const auto& right, const auto& left) {
@@ -171,11 +161,7 @@ void computePerbDerivatives(fsgrids::perbspan perb,
    auto computeDiff = [](const auto& i, const auto& right, const auto& left) { return 0.5 * (right[i] - left[i]); };
 
    auto computeLimiter = [](const auto& i, const auto& right, const auto& left, const auto& center) {
-      #ifdef USE_GPU
-      return deviceLimiter(left[i], center[i], right[i]);
-      #else
       return limiter(left[i], center[i], right[i]);
-      #endif
    };
    const DerivativesData perbData{
        perb[stencil.ooo()], perb[stencil.poo()], perb[stencil.moo()], perb[stencil.opo()],
@@ -422,11 +408,7 @@ void calculateBVOLDerivatives(fsgrids::volspan vol,
    auto computeDiff = [](const auto& i, const auto& right, const auto& left) { return 0.5 * (right[i] - left[i]); };
 
    auto computeLimiter = [](const auto& i, const auto& right, const auto& left, const auto& center) {
-      #ifdef USE_GPU
-      return deviceLimiter(left[i], center[i], right[i]);
-      #else
       return limiter(left[i], center[i], right[i]);
-      #endif
    };
 
    auto& volCenter = vol[stencil.ooo()];
