@@ -159,7 +159,7 @@ bool propagateFields(fsgrids::perbspan perb,
          calculateGradPeTermSimple(egradpe, egradpedt2, moments, momentsdt2, dmoments, dmomentsdt2, technical, fsgrid, sysBoundaries, RK_ORDER1, parameters);
       }
       if (P::ohmHallTerm > 0) {
-         calculateHallTermSimpleDevice(
+         calculateHallTermSimple(
             perb,
             perbdt2,
             ehall,
@@ -205,7 +205,7 @@ bool propagateFields(fsgrids::perbspan perb,
          calculateGradPeTermSimple(egradpe, egradpedt2, moments, momentsdt2, dmoments, dmomentsdt2, technical, fsgrid, sysBoundaries, RK_ORDER2_STEP1, parameters);
       }
       if (P::ohmHallTerm > 0) {
-         calculateHallTermSimpleDevice(
+         calculateHallTermSimple(
             perb,
             perbdt2,
             ehall,
@@ -250,7 +250,7 @@ bool propagateFields(fsgrids::perbspan perb,
          calculateGradPeTermSimple(egradpe, egradpedt2, moments, momentsdt2, dmoments, dmomentsdt2, technical, fsgrid, sysBoundaries, RK_ORDER2_STEP2, parameters);
       }
       if (P::ohmHallTerm > 0) {
-         calculateHallTermSimpleDevice(
+         calculateHallTermSimple(
             perb,
             perbdt2,
             ehall,
@@ -312,7 +312,7 @@ bool propagateFields(fsgrids::perbspan perb,
             calculateGradPeTermSimple(egradpe, egradpedt2, moments, momentsdt2, dmoments, dmomentsdt2, technical, fsgrid, sysBoundaries, RK_ORDER2_STEP1, parameters);
          }
          if (P::ohmHallTerm > 0) {
-            calculateHallTermSimpleDevice(
+            calculateHallTermSimple(
                perb,
                perbdt2,
                ehall,
@@ -361,7 +361,7 @@ bool propagateFields(fsgrids::perbspan perb,
             calculateGradPeTermSimple(egradpe, egradpedt2, moments, momentsdt2, dmoments, dmomentsdt2, technical, fsgrid, sysBoundaries, RK_ORDER2_STEP2, parameters);
          }
          if (P::ohmHallTerm > 0) {
-            calculateHallTermSimpleDevice(
+            calculateHallTermSimple(
                perb,
                perbdt2,
                ehall,

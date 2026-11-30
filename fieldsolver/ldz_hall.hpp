@@ -27,6 +27,19 @@
 #include "../sysboundary/copysphere.h"
 #include "../sysboundary/ionosphere.h"
 
+#ifdef USE_GPU
+void calculateHallTermSimple(fsgrids::perbspan perb,
+                             fsgrids::perbspan perbdt2,
+                             fsgrids::ehallspan ehall,
+                             fsgrids::momentsspan moments,
+                             fsgrids::momentsspan momentsdt2,
+                             fsgrids::dperbspan dperb,
+                             fsgrids::dmomentsspan dmoments,
+                             fsgrids::dmomentsspan dmomentsdt2,
+                             fsgrids::bgbspan bgb,
+                             fsgrids::technicalspan technical, FieldSolverGrid &fsgrid,
+                             SysBoundaryDevice *sysBoundaries, int32_t RKCase, const bool communicateMomentsDerivatives, const DeviceParameters& parameters);
+#else
 void calculateHallTermSimple(fsgrids::perbspan perb,
                              fsgrids::perbspan perbdt2,
                              fsgrids::ehallspan ehall,
@@ -38,17 +51,6 @@ void calculateHallTermSimple(fsgrids::perbspan perb,
                              fsgrids::bgbspan bgb,
                              fsgrids::technicalspan technical, FieldSolverGrid &fsgrid,
                              SysBoundary& sysBoundaries, int32_t RKCase, const bool communicateMomentsDerivatives);
-
-void calculateHallTermSimpleDevice(fsgrids::perbspan perb,
-                             fsgrids::perbspan perbdt2,
-                             fsgrids::ehallspan ehall,
-                             fsgrids::momentsspan moments,
-                             fsgrids::momentsspan momentsdt2,
-                             fsgrids::dperbspan dperb,
-                             fsgrids::dmomentsspan dmoments,
-                             fsgrids::dmomentsspan dmomentsdt2,
-                             fsgrids::bgbspan bgb,
-                             fsgrids::technicalspan technical, FieldSolverGrid &fsgrid,
-                             SysBoundaryDevice *sysBoundaries, int32_t RKCase, const bool communicateMomentsDerivatives, const DeviceParameters& parameters);
+#endif
 
 #endif
