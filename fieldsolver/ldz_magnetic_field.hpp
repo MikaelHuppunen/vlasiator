@@ -33,6 +33,7 @@
 
 #include "fs_common.h"
 
+#ifdef USE_GPU
 void propagateMagneticFieldSimple(fsgrids::perbspan perb,
                                   fsgrids::perbspan perbdt2,
                                   fsgrids::bgbspan bgb,
@@ -40,12 +41,23 @@ void propagateMagneticFieldSimple(fsgrids::perbspan perb,
                                   fsgrids::efieldspan edt2,
                                   fsgrids::technicalspan technical, FieldSolverGrid &fsgrid,
                                   SysBoundaryDevice *sysBoundaries, creal& dt, cint& RKCase, const DeviceParameters& parameters);
+#else
+void propagateMagneticFieldSimple(fsgrids::perbspan perb,
+                                  fsgrids::perbspan perbdt2,
+                                  fsgrids::bgbspan bgb,
+                                  fsgrids::efieldspan e,
+                                  fsgrids::efieldspan edt2,
+                                  fsgrids::technicalspan technical, FieldSolverGrid &fsgrid,
+                                  SysBoundary& sysBoundaries, creal& dt, cint& RKCase);
+#endif
 
+#ifdef USE_GPU
 __global__ void constructDoNotCompute(SBC::SysBoundaryConditionDevice* mem, const bool* periodic);
 __global__ void constructMaxwellian(SBC::SysBoundaryConditionDevice* mem, const bool* periodic, const Real (*templateB)[3]);
 __global__ void constructOutflow(SBC::SysBoundaryConditionDevice* mem, const bool* periodic);
 __global__ void constructCopysphere(SBC::CopysphereDevice* mem, const bool* periodic, bool zeroPerB);
 __global__ void constructIonosphere(SBC::IonosphereDevice* mem, const bool* periodic);
 void uploadIndexToSysBoundary(SysBoundary& sysBoundaries, SysBoundaryDevice& host_sysBoundaries);
+#endif
 
 #endif

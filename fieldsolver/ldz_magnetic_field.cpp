@@ -176,6 +176,16 @@ functionDevice void propagateMagneticField(fsgrids::perbspan perb,
  *
  * \sa propagateMagneticFieldSimple propagateMagneticField
  */
+#ifdef USE_GPU
+__device__ void propagateSysBoundaryMagneticField(fsgrids::perbspan perb,
+                                       fsgrids::perbspan perbdt2,
+                                       fsgrids::constbgbspan bgb,
+                                       fsgrids::consttechnicalspan technical,
+                                       const std::array<Real, 3>& gridSpacing,
+                                       const std::array<fsgrid::FsSize_t, 3>& globalCoordinates,
+                                       const fsgrid::FsStencil& stencil, SysBoundaryDevice *sysBoundaries, int32_t RKCase,
+                                       uint32_t component, const DeviceParameters& parameters)
+#else
 void propagateSysBoundaryMagneticField(fsgrids::perbspan perb,
                                        fsgrids::perbspan perbdt2,
                                        fsgrids::constbgbspan bgb,
@@ -183,50 +193,24 @@ void propagateSysBoundaryMagneticField(fsgrids::perbspan perb,
                                        const std::array<Real, 3>& gridSpacing,
                                        const std::array<fsgrid::FsSize_t, 3>& globalCoordinates,
                                        const fsgrid::FsStencil& stencil, SysBoundary& sysBoundaries, int32_t RKCase,
-                                       uint32_t component) {
+                                       uint32_t component)
+#endif
+{
    const bool case0 = RKCase == RK_ORDER1 || RKCase == RK_ORDER2_STEP2;
    auto& out = case0 ? perb[stencil.ooo()] : perbdt2[stencil.ooo()];
    const auto& pb = case0 ? perb : perbdt2;
 
-   out[fsgrids::bfield::PERBX + component] =
-       sysBoundaries.getSysBoundary(technical[stencil.ooo()].sysBoundaryFlag)
-           ->fieldSolverBoundaryCondMagneticField(pb, bgb, technical, gridSpacing, globalCoordinates, stencil,
-                                                  component);
-}
-
-/*! \brief Low-level magnetic field propagation function.
- *
- * Propagates the magnetic field according to the system boundary conditions.
- *
- * \param perb fsGrid holding the perturbed B quantities at runge-kutta t=0
- * \param perbdt2 fsGrid holding the perturbed B quantities at runge-kutta t=0.5
- * \param bgb fsGrid holding the background field B quantities
- * \param technical fsgrid holding the technical parameters
- * \param gridSpacing cell size in x,y,z
- * \param globalCoordinates cell global grid coordinate indices
- * \param stencil fsgrid stencil for cell
- * \param sysBoundaries System boundary conditions existing
- * \param RKCase Element in the enum defining the Runge-Kutta method steps
- * \param component component to compute
- *
- * \sa propagateMagneticFieldSimple propagateMagneticField
- */
-__device__ void propagateSysBoundaryMagneticFieldDevice(fsgrids::perbspan perb,
-                                       fsgrids::perbspan perbdt2,
-                                       fsgrids::constbgbspan bgb,
-                                       fsgrids::consttechnicalspan technical,
-                                       const std::array<Real, 3>& gridSpacing,
-                                       const std::array<fsgrid::FsSize_t, 3>& globalCoordinates,
-                                       const fsgrid::FsStencil& stencil, SysBoundaryDevice *sysBoundaries, int32_t RKCase,
-                                       uint32_t component, const DeviceParameters& parameters) {
-   const bool case0 = RKCase == RK_ORDER1 || RKCase == RK_ORDER2_STEP2;
-   auto& out = case0 ? perb[stencil.ooo()] : perbdt2[stencil.ooo()];
-   const auto& pb = case0 ? perb : perbdt2;
-
+   #ifdef USE_GPU
    out[fsgrids::bfield::PERBX + component] =
        sysBoundaries[0].getSysBoundary(technical[stencil.ooo()].sysBoundaryFlag)
                         ->fieldSolverBoundaryCondMagneticField(pb, bgb, technical, gridSpacing, globalCoordinates, stencil,
                                                   component, parameters);
+   #else
+   out[fsgrids::bfield::PERBX + component] =
+       sysBoundaries.getSysBoundary(technical[stencil.ooo()].sysBoundaryFlag)
+           ->fieldSolverBoundaryCondMagneticField(pb, bgb, technical, gridSpacing, globalCoordinates, stencil,
+                                                  component);
+   #endif
 }
 
 __global__ void constructDoNotCompute(SBC::SysBoundaryConditionDevice* mem, const bool* periodic) {
@@ -316,20 +300,31 @@ void uploadIndexToSysBoundary(SysBoundary& sysBoundaries, SysBoundaryDevice& hos
  *
  * \sa propagateMagneticField propagateSysBoundaryMagneticField
  */
+#ifdef USE_GPU
 void propagateMagneticFieldSimple(fsgrids::perbspan perb,
                                   fsgrids::perbspan perbdt2,
                                   fsgrids::bgbspan bgb,
                                   fsgrids::efieldspan e,
                                   fsgrids::efieldspan edt2,
                                   fsgrids::technicalspan technical, FieldSolverGrid &fsgrid,
-                                  SysBoundaryDevice *sysBoundaries, creal& dt, cint& RKCase, const DeviceParameters& parameters) {
+                                  SysBoundaryDevice *sysBoundaries, creal& dt, cint& RKCase, const DeviceParameters& parameters)
+#else
+void propagateMagneticFieldSimple(fsgrids::perbspan perb,
+                                  fsgrids::perbspan perbdt2,
+                                  fsgrids::bgbspan bgb,
+                                  fsgrids::efieldspan e,
+                                  fsgrids::efieldspan edt2,
+                                  fsgrids::technicalspan technical, FieldSolverGrid &fsgrid,
+                                  SysBoundary& sysBoundaries, creal& dt, cint& RKCase)
+#endif
+{
    phiprof::Timer propagateBTimer{"Propagate magnetic field"};
    const auto* localSize = &fsgrid.getLocalSize()[0];
    const auto& gridSpacing = fsgrid.getGridSpacing();
    const size_t numCells = fsgrid.getNumCells();
-   cudaDeviceSynchronize();
 
    int sysBoundaryTimerId{phiprof::initializeTimer("Magnetic Field compute sysboundary cells")};
+   #ifdef USE_GPU
    fsgrid.parallel_for_GPU([](int timerId) -> phiprof::Timer { return phiprof::Timer{timerId}; },
                        phiprof::initializeTimer("Magnetic Field compute cells"), technical,
                        [=] __device__ (const fsgrid::Coordinates &coordinates, const fsgrid::FsStencil& stencil, cuint sysBoundaryFlag, cuint sysBoundaryLayer) {
@@ -341,6 +336,16 @@ void propagateMagneticFieldSimple(fsgrids::perbspan perb,
                       
    CHK_ERR(cudaGetLastError()); 
    cudaDeviceSynchronize();
+   #else
+   fsgrid.parallel_for([](int timerId) -> phiprof::Timer { return phiprof::Timer{timerId}; },
+                       phiprof::initializeTimer("Magnetic Field compute cells"), technical,
+                       [=](const fsgrid::Coordinates &coordinates, const fsgrid::FsStencil& stencil, cuint sysBoundaryFlag, cuint sysBoundaryLayer) {
+                          cuint bitfield = technical[stencil.ooo()].SOLVE;
+                          propagateMagneticField(
+                             perb, perbdt2, e, edt2, stencil, dt, RKCase, ((bitfield & compute::BX) == compute::BX),
+                             ((bitfield & compute::BY) == compute::BY), ((bitfield & compute::BZ) == compute::BZ), coordinates.physicalGridSpacing);
+                       });
+   #endif
 
    // This communication is needed for boundary conditions, in practice almost all
    // of the communication is going to be redone in calculateDerivativesSimple
@@ -348,14 +353,24 @@ void propagateMagneticFieldSimple(fsgrids::perbspan perb,
    phiprof::Timer mpiTimer{"MPI", {"MPI"}};
    if (RKCase == RK_ORDER1 || RKCase == RK_ORDER2_STEP2) {
       // Exchange PERBX,PERBY,PERBZ with neighbours
+      #ifdef USE_GPU
       fsgrid.updateGhostCellsDevice(perb);
+      #else
+      fsgrid.updateGhostCells(perb);
+      #endif
    } else { // RKCase == RK_ORDER2_STEP1
       // Exchange PERBX_DT2,PERBY_DT2,PERBZ_DT2 with neighbours
+      #ifdef USE_GPU
       fsgrid.updateGhostCellsDevice(perbdt2);
+      #else
+      fsgrid.updateGhostCells(perbdt2);
+      #endif
    }
    mpiTimer.stop();
 
+   #ifdef USE_GPU
    cudaDeviceSynchronize();
+   #endif
 
    // The looping below was modified in https://github.com/fmihpc/vlasiator/pull/1110/files
    // with a reported performance gain of 10% of field solver performance in production-like
@@ -367,6 +382,7 @@ void propagateMagneticFieldSimple(fsgrids::perbspan perb,
    phiprof::Timer sysBoundaryTimer {sysBoundaryTimerId};
 
    // L1 pass
+   #ifdef USE_GPU
    fsgrid.parallel_for_GPU([](int timerId) -> phiprof::Timer { return phiprof::Timer{timerId}; },
                        phiprof::initializeTimer("Magnetic field L1 pass"), technical,
                        [=] __device__(const fsgrid::Coordinates &coordinates, const fsgrid::FsStencil& stencil, cuint sysBoundaryFlag, cuint sysBoundaryLayer) {
@@ -374,35 +390,64 @@ void propagateMagneticFieldSimple(fsgrids::perbspan perb,
          cuint bitfield = technical[stencil.ooo()].SOLVE;
          const auto globalCoordinates = coordinates.localToGlobal(stencil.i, stencil.j, stencil.k);
          if ((bitfield & compute::BX) != compute::BX) {
-            propagateSysBoundaryMagneticFieldDevice(perb, perbdt2, bgb, technical, gridSpacing, globalCoordinates, stencil, sysBoundaries, RKCase, 0, parameters);
+            propagateSysBoundaryMagneticField(perb, perbdt2, bgb, technical, gridSpacing, globalCoordinates, stencil, sysBoundaries, RKCase, 0, parameters);
          }
          if ((bitfield & compute::BY) != compute::BY) {
-            propagateSysBoundaryMagneticFieldDevice(perb, perbdt2, bgb, technical, gridSpacing, globalCoordinates, stencil, sysBoundaries, RKCase, 1, parameters);
+            propagateSysBoundaryMagneticField(perb, perbdt2, bgb, technical, gridSpacing, globalCoordinates, stencil, sysBoundaries, RKCase, 1, parameters);
          }
          if ((bitfield & compute::BZ) != compute::BZ) {
-            propagateSysBoundaryMagneticFieldDevice(perb, perbdt2, bgb, technical, gridSpacing, globalCoordinates, stencil, sysBoundaries, RKCase, 2, parameters);
+            propagateSysBoundaryMagneticField(perb, perbdt2, bgb, technical, gridSpacing, globalCoordinates, stencil, sysBoundaries, RKCase, 2, parameters);
          }
       }
    });
    CHK_ERR(cudaGetLastError());
    cudaDeviceSynchronize();
+   #else
+   fsgrid.parallel_for([](int timerId) -> phiprof::Timer { return phiprof::Timer{timerId}; },
+                       phiprof::initializeTimer("Magnetic field L1 pass"), technical,
+                       [=, &sysBoundaries](const fsgrid::Coordinates &coordinates, const fsgrid::FsStencil& stencil, cuint sysBoundaryFlag, cuint sysBoundaryLayer) {
+      if (sysBoundaryLayer == 1) {
+         cuint bitfield = technical[stencil.ooo()].SOLVE;
+         const auto globalCoordinates = coordinates.localToGlobal(stencil.i, stencil.j, stencil.k);
+         if ((bitfield & compute::BX) != compute::BX) {
+            propagateSysBoundaryMagneticField(perb, perbdt2, bgb, technical, gridSpacing, globalCoordinates, stencil, sysBoundaries, RKCase, 0);
+         }
+         if ((bitfield & compute::BY) != compute::BY) {
+            propagateSysBoundaryMagneticField(perb, perbdt2, bgb, technical, gridSpacing, globalCoordinates, stencil, sysBoundaries, RKCase, 1);
+         }
+         if ((bitfield & compute::BZ) != compute::BZ) {
+            propagateSysBoundaryMagneticField(perb, perbdt2, bgb, technical, gridSpacing, globalCoordinates, stencil, sysBoundaries, RKCase, 2);
+         }
+      }
+   });
+   #endif
    sysBoundaryTimer.stop();
-
 
    mpiTimer.start();
    if (RKCase == RK_ORDER1 || RKCase == RK_ORDER2_STEP2) {
       // Exchange PERBX,PERBY,PERBZ with neighbours
+      #ifdef USE_GPU
       fsgrid.updateGhostCellsDevice(perb);
+      #else
+      fsgrid.updateGhostCells(perb);
+      #endif
    } else { // RKCase == RK_ORDER2_STEP1
       // Exchange PERBX_DT2,PERBY_DT2,PERBZ_DT2 with neighbours
+      #ifdef USE_GPU
       fsgrid.updateGhostCellsDevice(perbdt2);
+      #else
+      fsgrid.updateGhostCells(perbdt2);
+      #endif
    }
    mpiTimer.stop();
 
+   #ifdef USE_GPU
    cudaDeviceSynchronize();
+   #endif
 
    sysBoundaryTimer.start();
    // L2 pass
+   #ifdef USE_GPU
    fsgrid.parallel_for_GPU([](int timerId) -> phiprof::Timer { return phiprof::Timer{timerId}; },
                        phiprof::initializeTimer("Magnetic field L2 pass"), technical,
                        [=] __device__(const fsgrid::Coordinates &coordinates, const fsgrid::FsStencil& stencil, cuint sysBoundaryFlag, cuint sysBoundaryLayer) {
@@ -412,18 +457,39 @@ void propagateMagneticFieldSimple(fsgrids::perbspan perb,
          cuint bitfield = technical[stencil.ooo()].SOLVE;
          const auto globalCoordinates = coordinates.localToGlobal(stencil.i, stencil.j, stencil.k);
          if ((bitfield & compute::BX) != compute::BX) {
-            propagateSysBoundaryMagneticFieldDevice(perb, perbdt2, bgb, technical, gridSpacing, globalCoordinates, stencil, sysBoundaries, RKCase, 0, parameters);
+            propagateSysBoundaryMagneticField(perb, perbdt2, bgb, technical, gridSpacing, globalCoordinates, stencil, sysBoundaries, RKCase, 0, parameters);
          }
          if ((bitfield & compute::BY) != compute::BY) {
-            propagateSysBoundaryMagneticFieldDevice(perb, perbdt2, bgb, technical, gridSpacing, globalCoordinates, stencil, sysBoundaries, RKCase, 1, parameters);
+            propagateSysBoundaryMagneticField(perb, perbdt2, bgb, technical, gridSpacing, globalCoordinates, stencil, sysBoundaries, RKCase, 1, parameters);
          }
          if ((bitfield & compute::BZ) != compute::BZ) {
-            propagateSysBoundaryMagneticFieldDevice(perb, perbdt2, bgb, technical, gridSpacing, globalCoordinates, stencil, sysBoundaries, RKCase, 2, parameters);
+            propagateSysBoundaryMagneticField(perb, perbdt2, bgb, technical, gridSpacing, globalCoordinates, stencil, sysBoundaries, RKCase, 2, parameters);
          }
       }
    });
    CHK_ERR(cudaGetLastError());
    cudaDeviceSynchronize();
+   #else
+   fsgrid.parallel_for([](int timerId) -> phiprof::Timer { return phiprof::Timer{timerId}; },
+                       phiprof::initializeTimer("Magnetic field L2 pass"), technical,
+                       [=, &sysBoundaries](const fsgrid::Coordinates &coordinates, const fsgrid::FsStencil& stencil, cuint sysBoundaryFlag, cuint sysBoundaryLayer) {
+      if(sysBoundaryFlag != sysboundarytype::NOT_SYSBOUNDARY &&
+         sysBoundaryLayer == 2
+      ) {
+         cuint bitfield = technical[stencil.ooo()].SOLVE;
+         const auto globalCoordinates = coordinates.localToGlobal(stencil.i, stencil.j, stencil.k);
+         if ((bitfield & compute::BX) != compute::BX) {
+            propagateSysBoundaryMagneticField(perb, perbdt2, bgb, technical, gridSpacing, globalCoordinates, stencil, sysBoundaries, RKCase, 0);
+         }
+         if ((bitfield & compute::BY) != compute::BY) {
+            propagateSysBoundaryMagneticField(perb, perbdt2, bgb, technical, gridSpacing, globalCoordinates, stencil, sysBoundaries, RKCase, 1);
+         }
+         if ((bitfield & compute::BZ) != compute::BZ) {
+            propagateSysBoundaryMagneticField(perb, perbdt2, bgb, technical, gridSpacing, globalCoordinates, stencil, sysBoundaries, RKCase, 2);
+         }
+      }
+   });
+   #endif
    sysBoundaryTimer.stop();
    propagateBTimer.stop(numCells, "Spatial Cells");
 }
