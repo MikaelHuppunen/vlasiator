@@ -471,7 +471,7 @@ bool propagateFields(fsgrids::perbspan perb,
       }
    }
 
-   calculateVolumeAveragedFieldsSimpleDevice(perb, e, dperb, vol, technical, fsgrid);
+   calculateVolumeAveragedFieldsSimple(perb, e, dperb, vol, technical, fsgrid);
    calculateBVOLDerivativesSimple(vol, technical, fsgrid, parameters);
    if (FieldTracing::fieldTracingParameters.doTraceFullBox || Parameters::computeCurvature) {
       fsgrid.updateGhostCellsDevice(vol);
