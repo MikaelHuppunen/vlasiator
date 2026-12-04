@@ -68,6 +68,7 @@ static creal EPS = 1.0e-30;
 
 using namespace std;
 
+#ifdef USE_GPU
 bool propagateFields(fsgrids::perbspan perb,
                      fsgrids::perbspan perbdt2,
                      fsgrids::efieldspan e,
@@ -82,9 +83,26 @@ bool propagateFields(fsgrids::perbspan perb,
                      fsgrids::dmomentsspan dmomentsdt2,
                      fsgrids::bgbspan bgb,
                      fsgrids::volspan vol,
-                     fsgrids::technicalspan host_technical,
-                     fsgrids::technicalspan technical, FieldSolverGrid &fsgrid, SysBoundaryDevice *sysBoundaries,
+                     fsgrids::technicalspan technical,FieldSolverGrid &fsgrid, SysBoundaryDevice *sysBoundaries,
                      creal& dt, cuint subcycles, const DeviceParameters& parameters);
+#else
+bool propagateFields(fsgrids::perbspan perb,
+                     fsgrids::perbspan perbdt2,
+                     fsgrids::efieldspan e,
+                     fsgrids::efieldspan edt2,
+                     fsgrids::ehallspan ehall,
+                     fsgrids::egradpespan egradpe,
+                     fsgrids::egradpespan egradpedt2,
+                     fsgrids::momentsspan moments,
+                     fsgrids::momentsspan momentsdt2,
+                     fsgrids::dperbspan dperb,
+                     fsgrids::dmomentsspan dmoments,
+                     fsgrids::dmomentsspan dmomentsdt2,
+                     fsgrids::bgbspan bgb,
+                     fsgrids::volspan vol,
+                     fsgrids::technicalspan technical, FieldSolverGrid &fsgrid, SysBoundary& sysBoundaries,
+                     creal& dt, cuint subcycles);
+#endif
 
 Real divideIfNonZero(creal rhoV, creal rho);
 

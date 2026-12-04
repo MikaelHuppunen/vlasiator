@@ -56,6 +56,13 @@
 #include "../logger.h"
 extern Logger logFile;
 
+#ifdef USE_GPU
+#define PARAMETERS ,parameters
+#else
+#define PARAMETERS 
+#endif
+
+#ifdef USE_GPU
 template <typename REAL>
 struct AtomicMinReal {
    __device__ void operator()(REAL* result, REAL thread_result) const {
@@ -81,6 +88,7 @@ struct AtomicMinReal {
       }
    }
 };
+#endif
 
 /*! \brief Top-level field propagation function.
  *
@@ -114,6 +122,7 @@ struct AtomicMinReal {
  * calculateVolumeAveragedFields calculateBVOLDerivativesSimple
  *
  */
+#ifdef USE_GPU
 bool propagateFields(fsgrids::perbspan perb,
                      fsgrids::perbspan perbdt2,
                      fsgrids::efieldspan e,
@@ -128,13 +137,34 @@ bool propagateFields(fsgrids::perbspan perb,
                      fsgrids::dmomentsspan dmomentsdt2,
                      fsgrids::bgbspan bgb,
                      fsgrids::volspan vol,
-                     fsgrids::technicalspan host_technical,
                      fsgrids::technicalspan technical,
                      FieldSolverGrid &fsgrid,
                      SysBoundaryDevice *sysBoundaries,
                      creal& dt,
                      cuint subcycles,
-                     const DeviceParameters& parameters) {
+                     const DeviceParameters& parameters)
+#else
+bool propagateFields(fsgrids::perbspan perb,
+                     fsgrids::perbspan perbdt2,
+                     fsgrids::efieldspan e,
+                     fsgrids::efieldspan edt2,
+                     fsgrids::ehallspan ehall,
+                     fsgrids::egradpespan egradpe,
+                     fsgrids::egradpespan egradpedt2,
+                     fsgrids::momentsspan moments,
+                     fsgrids::momentsspan momentsdt2,
+                     fsgrids::dperbspan dperb,
+                     fsgrids::dmomentsspan dmoments,
+                     fsgrids::dmomentsspan dmomentsdt2,
+                     fsgrids::bgbspan bgb,
+                     fsgrids::volspan vol,
+                     fsgrids::technicalspan technical,
+                     FieldSolverGrid &fsgrid,
+                     SysBoundary& sysBoundaries,
+                     creal& dt,
+                     cuint subcycles)
+#endif
+{
 
    if (subcycles == 0) {
       cerr << "Field solver subcycles cannot be 0." << endl;
@@ -143,6 +173,7 @@ bool propagateFields(fsgrids::perbspan perb,
 
    const auto* localSize = &fsgrid.getLocalSize()[0];
 
+   #ifdef USE_GPU
    fsgrid.parallel_for_GPU([](int timerId) -> phiprof::Timer { return phiprof::Timer{timerId}; },
                      phiprof::initializeTimer("Initialize technical.maxFsDt"), technical,
                      [=] __device__(const fsgrid::Coordinates &coordinates, const fsgrid::FsStencil& stencil, cuint sysBoundaryFlag, cuint sysBoundaryLayer) {
@@ -150,13 +181,20 @@ bool propagateFields(fsgrids::perbspan perb,
                      });
    CHK_ERR(cudaGetLastError());
    cudaDeviceSynchronize();
+   #else
+   fsgrid.parallel_for([](int timerId) -> phiprof::Timer { return phiprof::Timer{timerId}; },
+                     phiprof::initializeTimer("Initialize technical.maxFsDt"), technical,
+                     [=](const fsgrid::Coordinates &coordinates, const fsgrid::FsStencil& stencil, cuint sysBoundaryFlag, cuint sysBoundaryLayer) {
+                        technical[stencil.ooo()].maxFsDt = std::numeric_limits<Real>::max();
+                     });
+   #endif
 
    if (subcycles == 1) {
 #ifdef FS_1ST_ORDER_TIME
-      propagateMagneticFieldSimple(perb, perbdt2, bgb, e, edt2, technical, fsgrid, sysBoundaries, dt, RK_ORDER1, parameters);
-      calculateDerivativesSimple(perb, moments, dperb, dmoments, technical, fsgrid, true /*doMoments*/, parameters);
+      propagateMagneticFieldSimple(perb, perbdt2, bgb, e, edt2, technical, fsgrid, sysBoundaries, dt, RK_ORDER1 PARAMETERS);
+      calculateDerivativesSimple(perb, moments, dperb, dmoments, technical, fsgrid, true /*doMoments*/ PARAMETERS);
       if (P::ohmGradPeTerm > 0) {
-         calculateGradPeTermSimple(egradpe, egradpedt2, moments, momentsdt2, dmoments, dmomentsdt2, technical, fsgrid, sysBoundaries, RK_ORDER1, parameters);
+         calculateGradPeTermSimple(egradpe, egradpedt2, moments, momentsdt2, dmoments, dmomentsdt2, technical, fsgrid, sysBoundaries, RK_ORDER1 PARAMETERS);
       }
       if (P::ohmHallTerm > 0) {
          calculateHallTermSimple(
@@ -173,8 +211,8 @@ bool propagateFields(fsgrids::perbspan perb,
             fsgrid,
             sysBoundaries,
             RK_ORDER1,
-            true, // communicateMomentsDerivatives
-            parameters
+            true // communicateMomentsDerivatives
+            PARAMETERS
          );
       }
       calculateUpwindedElectricFieldSimple(
@@ -195,14 +233,14 @@ bool propagateFields(fsgrids::perbspan perb,
          fsgrid,
          sysBoundaries,
          RK_ORDER1,
-         true, // communicateEGradPeOrMomentsDerivatives
-         parameters
+         true // communicateEGradPeOrMomentsDerivatives
+         PARAMETERS
       );
 #else
-      propagateMagneticFieldSimple(perb, perbdt2, bgb, e, edt2, technical, fsgrid, sysBoundaries, dt, RK_ORDER2_STEP1, parameters);
-      calculateDerivativesSimple(perbdt2, momentsdt2, dperb, dmomentsdt2, technical, fsgrid, true /*doMoments*/, parameters);
+      propagateMagneticFieldSimple(perb, perbdt2, bgb, e, edt2, technical, fsgrid, sysBoundaries, dt, RK_ORDER2_STEP1 PARAMETERS);
+      calculateDerivativesSimple(perbdt2, momentsdt2, dperb, dmomentsdt2, technical, fsgrid, true /*doMoments*/ PARAMETERS);
       if (P::ohmGradPeTerm > 0) {
-         calculateGradPeTermSimple(egradpe, egradpedt2, moments, momentsdt2, dmoments, dmomentsdt2, technical, fsgrid, sysBoundaries, RK_ORDER2_STEP1, parameters);
+         calculateGradPeTermSimple(egradpe, egradpedt2, moments, momentsdt2, dmoments, dmomentsdt2, technical, fsgrid, sysBoundaries, RK_ORDER2_STEP1 PARAMETERS);
       }
       if (P::ohmHallTerm > 0) {
          calculateHallTermSimple(
@@ -219,8 +257,8 @@ bool propagateFields(fsgrids::perbspan perb,
             fsgrid,
             sysBoundaries,
             RK_ORDER2_STEP1,
-            true, // communicateMomentsDerivatives
-            parameters
+            true // communicateMomentsDerivatives
+            PARAMETERS
          );
       }
       calculateUpwindedElectricFieldSimple(
@@ -241,13 +279,13 @@ bool propagateFields(fsgrids::perbspan perb,
          fsgrid,
          sysBoundaries,
          RK_ORDER2_STEP1,
-         true, // communicateEGradPeOrMomentsDerivatives
-         parameters
+         true // communicateEGradPeOrMomentsDerivatives
+         PARAMETERS
       );
-      propagateMagneticFieldSimple(perb, perbdt2, bgb, e, edt2, technical, fsgrid, sysBoundaries, dt, RK_ORDER2_STEP2, parameters);
-      calculateDerivativesSimple(perb, moments, dperb, dmoments, technical, fsgrid, true /*doMoments*/, parameters);
+      propagateMagneticFieldSimple(perb, perbdt2, bgb, e, edt2, technical, fsgrid, sysBoundaries, dt, RK_ORDER2_STEP2 PARAMETERS);
+      calculateDerivativesSimple(perb, moments, dperb, dmoments, technical, fsgrid, true /*doMoments*/ PARAMETERS);
       if (P::ohmGradPeTerm > 0) {
-         calculateGradPeTermSimple(egradpe, egradpedt2, moments, momentsdt2, dmoments, dmomentsdt2, technical, fsgrid, sysBoundaries, RK_ORDER2_STEP2, parameters);
+         calculateGradPeTermSimple(egradpe, egradpedt2, moments, momentsdt2, dmoments, dmomentsdt2, technical, fsgrid, sysBoundaries, RK_ORDER2_STEP2 PARAMETERS);
       }
       if (P::ohmHallTerm > 0) {
          calculateHallTermSimple(
@@ -264,8 +302,8 @@ bool propagateFields(fsgrids::perbspan perb,
             fsgrid,
             sysBoundaries,
             RK_ORDER2_STEP2,
-            true, // communicateMomentsDerivatives
-            parameters
+            true // communicateMomentsDerivatives
+            PARAMETERS
          );
       }
       calculateUpwindedElectricFieldSimple(
@@ -286,8 +324,8 @@ bool propagateFields(fsgrids::perbspan perb,
          fsgrid,
          sysBoundaries,
          RK_ORDER2_STEP2,
-         true, // communicateEGradPeOrMomentsDerivatives
-         parameters
+         true // communicateEGradPeOrMomentsDerivatives
+         PARAMETERS
       );
 #endif
    } else {
@@ -303,13 +341,13 @@ bool propagateFields(fsgrids::perbspan perb,
          // going along. Result of the Summer of Debugging 2016, the behaviour in wave dispersion was much improved with
          // this.
 
-         propagateMagneticFieldSimple(perb, perbdt2, bgb, e, edt2, technical, fsgrid, sysBoundaries, subcycleDt, RK_ORDER2_STEP1, parameters);
+         propagateMagneticFieldSimple(perb, perbdt2, bgb, e, edt2, technical, fsgrid, sysBoundaries, subcycleDt, RK_ORDER2_STEP1 PARAMETERS);
          // We need to calculate derivatives of the moments at every substep, but the moments only
          // need to be communicated in the first one.
-         calculateDerivativesSimple(perbdt2, momentsdt2, dperb, dmomentsdt2, technical, fsgrid, (subcycleCount == 0) /*doMoments*/, parameters);
+         calculateDerivativesSimple(perbdt2, momentsdt2, dperb, dmomentsdt2, technical, fsgrid, (subcycleCount == 0) /*doMoments*/ PARAMETERS);
 
          if (P::ohmGradPeTerm > 0 && subcycleCount == 0) {
-            calculateGradPeTermSimple(egradpe, egradpedt2, moments, momentsdt2, dmoments, dmomentsdt2, technical, fsgrid, sysBoundaries, RK_ORDER2_STEP1, parameters);
+            calculateGradPeTermSimple(egradpe, egradpedt2, moments, momentsdt2, dmoments, dmomentsdt2, technical, fsgrid, sysBoundaries, RK_ORDER2_STEP1 PARAMETERS);
          }
          if (P::ohmHallTerm > 0) {
             calculateHallTermSimple(
@@ -326,8 +364,8 @@ bool propagateFields(fsgrids::perbspan perb,
                fsgrid,
                sysBoundaries,
                RK_ORDER2_STEP1,
-               subcycleCount == 0, // communicateMomentsDerivatives
-               parameters
+               subcycleCount == 0 // communicateMomentsDerivatives
+               PARAMETERS
             );
          }
          calculateUpwindedElectricFieldSimple(
@@ -348,17 +386,17 @@ bool propagateFields(fsgrids::perbspan perb,
             fsgrid,
             sysBoundaries,
             RK_ORDER2_STEP1,
-            subcycleCount == 0, // communicateEGradPeOrMomentsDerivatives
-            parameters
+            subcycleCount == 0 // communicateEGradPeOrMomentsDerivatives
+            PARAMETERS
          );
 
-         propagateMagneticFieldSimple(perb, perbdt2, bgb, e, edt2, technical, fsgrid, sysBoundaries, subcycleDt, RK_ORDER2_STEP2, parameters);
+         propagateMagneticFieldSimple(perb, perbdt2, bgb, e, edt2, technical, fsgrid, sysBoundaries, subcycleDt, RK_ORDER2_STEP2 PARAMETERS);
          // We need to calculate derivatives of the moments at every substep, but the moments only
          // need to be communicated in the first one.
-         calculateDerivativesSimple(perb, moments, dperb, dmoments, technical, fsgrid, (subcycleCount == 0) /*doMoments*/, parameters);
+         calculateDerivativesSimple(perb, moments, dperb, dmoments, technical, fsgrid, (subcycleCount == 0) /*doMoments*/ PARAMETERS);
 
          if (P::ohmGradPeTerm > 0 && subcycleCount == 0) {
-            calculateGradPeTermSimple(egradpe, egradpedt2, moments, momentsdt2, dmoments, dmomentsdt2, technical, fsgrid, sysBoundaries, RK_ORDER2_STEP2, parameters);
+            calculateGradPeTermSimple(egradpe, egradpedt2, moments, momentsdt2, dmoments, dmomentsdt2, technical, fsgrid, sysBoundaries, RK_ORDER2_STEP2 PARAMETERS);
          }
          if (P::ohmHallTerm > 0) {
             calculateHallTermSimple(
@@ -375,8 +413,8 @@ bool propagateFields(fsgrids::perbspan perb,
                fsgrid,
                sysBoundaries,
                RK_ORDER2_STEP2,
-               subcycleCount == 0, // communicateMomentsDerivatives
-               parameters
+               subcycleCount == 0 // communicateMomentsDerivatives
+               PARAMETERS
             );
          }
          calculateUpwindedElectricFieldSimple(
@@ -397,8 +435,8 @@ bool propagateFields(fsgrids::perbspan perb,
             fsgrid,
             sysBoundaries,
             RK_ORDER2_STEP2,
-            subcycleCount == 0, // communicateEGradPeOrMomentsDerivatives
-            parameters
+            subcycleCount == 0 // communicateEGradPeOrMomentsDerivatives
+            PARAMETERS
          );
 
          phiprof::Timer subcyclingTimer{"FS subcycle stuff"};
@@ -416,6 +454,7 @@ bool propagateFields(fsgrids::perbspan perb,
 
          // Reassess subcycle dt
          Real dtMaxGlobal = 0.0;
+         #ifdef USE_GPU
          Real dtMaxLocal = std::numeric_limits<Real>::max();
          Real *dev_dtMaxLocal;
          cudaMalloc(&dev_dtMaxLocal, sizeof(Real));
@@ -436,7 +475,21 @@ bool propagateFields(fsgrids::perbspan perb,
          });
          CHK_ERR(cudaGetLastError());
          cudaDeviceSynchronize();
-         cudaMemcpy(&dtMaxLocal, dev_dtMaxLocal, sizeof(Real), cudaMemcpyDeviceToHost);
+         CHK_ERR(cudaMemcpy(&dtMaxLocal, dev_dtMaxLocal, sizeof(Real), cudaMemcpyDeviceToHost));
+         #else
+         Real dtMaxLocal = fsgrid.parallel_reduction([](int timerId) ->  phiprof::Timer { return phiprof::Timer{timerId}; },
+                                                   phiprof::initializeTimer("compute-subcycle-dt-reduction-loop"), technical,
+                                                   [](Real a, Real b) { return std::min<Real>(a, b); },
+                                                   std::numeric_limits<Real>::max(),
+                                                   [=](const fsgrid::Coordinates &coordinates, const fsgrid::FsStencil& stencil, cuint sysBoundaryFlag, cuint sysBoundaryLayer, creal maximum) {
+            if (sysBoundaryFlag == sysboundarytype::NOT_SYSBOUNDARY ||
+               (sysBoundaryLayer == 1 && sysBoundaryFlag != sysboundarytype::NOT_SYSBOUNDARY)) {
+               return technical[stencil.ooo()].maxFsDt;
+            } else {
+               return maximum;
+            }
+         });
+         #endif
 
          phiprof::Timer allreduceTimer{"MPI_Allreduce"};
          fsgrid.Allreduce(&(dtMaxLocal), &(dtMaxGlobal), 1, MPI_Type<Real>(), MPI_MIN);
@@ -472,9 +525,15 @@ bool propagateFields(fsgrids::perbspan perb,
    }
 
    calculateVolumeAveragedFieldsSimple(perb, e, dperb, vol, technical, fsgrid);
-   calculateBVOLDerivativesSimple(vol, technical, fsgrid, parameters);
+   calculateBVOLDerivativesSimple(vol, technical, fsgrid PARAMETERS);
    if (FieldTracing::fieldTracingParameters.doTraceFullBox || Parameters::computeCurvature) {
+      #ifdef USE_GPU
       fsgrid.updateGhostCellsDevice(vol);
+      CHK_ERR(cudaGetLastError());
+      cudaDeviceSynchronize();
+      #else
+      fsgrid.updateGhostCells(vol);
+      #endif
       calculateCurvatureSimple(vol, bgb, technical, fsgrid);
    }
    return true;
